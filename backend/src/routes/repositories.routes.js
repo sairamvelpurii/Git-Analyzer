@@ -1,0 +1,101 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import * as indexingController from '../controllers/indexing.controller.js';
+import * as pullRequestsController from '../controllers/pullRequests.controller.js';
+import * as repoController from '../controllers/repositories.controller.js';
+import { requireAuth } from '../middleware/authenticate.js';
+import { validate } from '../middleware/validate.js';
+import { INDEXING_STATUSES, PR_STATES } from '../utils/constants.js';
+
+const router = Router();
+
+const objectIdRegex = /^[0-9a-f]{24}$/i;
+
+const repoIdParamsSchema = {
+  params: z.object({
+    id: z.string().regex(objectIdRegex, 'Invalid repository ID format'),
+  }),
+};
+
+const listQuerySchema = {
+  query: z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    status: z.enum(INDEXING_STATUSES).optional(),
+    language: z.string().max(50).optional(),
+    search: z.string().max(100).optional(),
+  }),
+};
+
+const connectRepoSchema = {
+  body: z.object({
+    githubId: z.number().int().positive(),
+    fullName: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'fullName must be owner/repo'),
+    defaultBranch: z.string().trim().min(1).max(100).optional(),
+  }),
+};
+
+const fileQuerySchema = {
+  params: repoIdParamsSchema.params,
+  query: z.object({
+    path: z.string().min(1, 'Query parameter path is required').max(500),
+  }),
+};
+
+const triggerIndexSchema = {
+  params: repoIdParamsSchema.params,
+  body: z.object({
+    branch: z.string().trim().min(1).max(100).optional(),
+    force: z.boolean().optional(),
+  }),
+};
+
+const repoPrListSchema = {
+  params: repoIdParamsSchema.params,
+  query: z.object({
+    state: z.enum(['all', ...PR_STATES]).default('all'),
+    sync: z.coerce.boolean().default(false),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  }),
+};
+
+// Every repository route requires a valid JWT
+router.use(requireAuth);
+
+router.get('/', validate(listQuerySchema), repoController.listRepositories);
+router.post('/', validate(connectRepoSchema), repoController.connectRepository);
+router.get('/:id', validate(repoIdParamsSchema), repoController.getRepository);
+router.delete('/:id', validate(repoIdParamsSchema), repoController.deleteRepository);
+router.get('/:id/files', validate(repoIdParamsSchema), repoController.getRepositoryFiles);
+router.get('/:id/file', validate(fileQuerySchema), repoController.getRepositoryFile);
+router.get(
+  '/:id/pull-requests',
+  validate(repoPrListSchema),
+  pullRequestsController.listRepoPullRequests,
+);
+router.post(
+  '/:id/pull-requests/sync',
+  validate(repoIdParamsSchema),
+  pullRequestsController.syncRepoPullRequests,
+);
+router.post(
+  '/:id/index',
+  validate(triggerIndexSchema),
+  indexingController.triggerRepositoryIndexing,
+);
+router.get(
+  '/:id/index/status',
+  validate(repoIdParamsSchema),
+  indexingController.getRepositoryIndexingStatus,
+);
+router.get(
+  '/:id/status',
+  validate(repoIdParamsSchema),
+  indexingController.getRepositoryIndexingStatus,
+);
+
+export default router;

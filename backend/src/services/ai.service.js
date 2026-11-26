@@ -1,0 +1,168 @@
+import axios from 'axios';
+import { config } from '../config/config.js';
+import { ApiError } from '../utils/apiError.js';
+import { ERROR_CODES } from '../utils/constants.js';
+import { logger } from '../utils/logger.js';
+
+/**
+ * Internal Python FastAPI AI Service Client
+ *
+ * Acts as the single proxy between Express/BullMQ and `ai-service/`.
+ * Translates Axios network/timeout errors into standardized `ApiError` objects.
+ */
+
+function buildClient(timeoutMs = 120000) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (config.aiInternalSecret) {
+    headers['X-Internal-Secret'] = config.aiInternalSecret;
+  }
+
+  return axios.create({
+    baseURL: config.aiServiceUrl,
+    timeout: timeoutMs,
+    headers,
+  });
+}
+
+function handleAiServiceError(err, fallbackMessage) {
+  if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
+    throw new ApiError(
+      504,
+      ERROR_CODES.AI_SERVICE_TIMEOUT,
+      'The AI service timed out while processing your request. Please try again.',
+    );
+  }
+
+  const upstreamDetail = err.response?.data?.detail || err.message;
+  throw new ApiError(
+    502,
+    ERROR_CODES.EXTERNAL_SERVICE_ERROR,
+    `${fallbackMessage}: ${upstreamDetail}`,
+  );
+}
+
+/**
+ * Checks Python AI service readiness (`GET /api/v1/health`).
+ */
+export async function checkAiHealth() {
+  try {
+    const client = buildClient(3000);
+    const { data } = await client.get('/api/v1/health');
+    return data;
+  } catch (err) {
+    logger.warn('AI service health probe failed', { error: err.message });
+    return { status: 'unreachable', qdrant_connected: false };
+  }
+}
+
+/**
+ * Sends repository files to `POST /api/v1/index` for chunking, embedding, and Qdrant upsert.
+ */
+export async function indexRepositoryFiles({
+  repositoryId,
+  userId,
+  commitSha,
+  branch,
+  files,
+}) {
+  try {
+    const client = buildClient(180000);
+    const { data } = await client.post('/api/v1/index', {
+      repository_id: repositoryId.toString(),
+      user_id: userId.toString(),
+      commit_sha: commitSha,
+      branch,
+      files,
+    });
+    return {
+      repositoryId: data.repository_id,
+      filesProcessed: data.files_processed,
+      chunksCreated: data.chunks_created,
+      collection: data.collection,
+    };
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to index repository code vectors');
+  }
+}
+
+/**
+ * Deletes all Qdrant vectors scoped to `(repositoryId, userId)`.
+ * Logs a warning rather than blocking repository deletion if the AI service is offline.
+ */
+export async function deleteRepositoryVectors(repositoryId, userId) {
+  try {
+    const client = buildClient(10000);
+    await client.delete(`/api/v1/index/${encodeURIComponent(repositoryId.toString())}`, {
+      params: { user_id: userId.toString() },
+    });
+    return true;
+  } catch (err) {
+    logger.warn('Could not purge Qdrant vectors during repository disconnect', {
+      repositoryId: repositoryId.toString(),
+      error: err.message,
+    });
+    return false;
+  }
+}
+
+/**
+ * Executes a RAG question against `POST /api/v1/query`.
+ */
+export async function queryCodebase({
+  repositoryId,
+  userId,
+  repositoryName,
+  question,
+  topK = 6,
+  history = [],
+  llmProvider,
+  llmModel,
+}) {
+  try {
+    const client = buildClient(120000);
+    const { data } = await client.post('/api/v1/query', {
+      repository_id: repositoryId.toString(),
+      user_id: userId.toString(),
+      repository_name: repositoryName,
+      question,
+      top_k: topK,
+      history,
+      llm_provider: llmProvider || null,
+      llm_model: llmModel || null,
+    });
+    return data;
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to generate AI codebase answer');
+  }
+}
+
+/**
+ * Analyzes a Pull Request diff against Qdrant codebase context (`POST /api/v1/analyze-pr`).
+ */
+export async function analyzePullRequest({
+  repositoryId,
+  userId,
+  prNumber,
+  title,
+  description,
+  files,
+  llmProvider,
+  llmModel,
+}) {
+  try {
+    const client = buildClient(180000);
+    const { data } = await client.post('/api/v1/analyze-pr', {
+      repository_id: repositoryId.toString(),
+      user_id: userId.toString(),
+      pr_number: prNumber,
+      title,
+      description: description || '',
+      files,
+      llm_provider: llmProvider || null,
+      llm_model: llmModel || null,
+    });
+    return data;
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to analyze Pull Request diff');
+  }
+}

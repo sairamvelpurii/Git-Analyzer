@@ -1,0 +1,81 @@
+/**
+ * Design System Tokens for Git-Analyzer
+ *
+ * Inspired by Swiss-editorial developer tools: crisp paper backgrounds,
+ * warm carbon typography, 1px hairline structure, and surgical semantic colors
+ * tuned specifically for code citations, git diffs, and PR severity levels.
+ *
+ * Tailwind CSS v4 reads `@theme` variables directly and automatically generates
+ * matching utility classes (e.g., `bg-paper`, `text-ink`, `border-hairline`).
+ */
+
+:root {
+  /* Core Paper & Carbon Palette */
+  --ga-paper: #faf9f5;
+  --ga-surface: #ffffff;
+  --ga-stone: #f3f2ee;
+  --ga-ink: #111110;
+  --ga-body: #3d3d3a;
+  --ga-quiet: #666660;
+  --ga-hairline: rgba(17, 17, 16, 0.14);
+  --ga-border: rgba(17, 17, 16, 0.28);
+
+  /* Surgical Developer Semantic Tokens */
+  --ga-pine-50: #e7f4f0;
+  --ga-pine-200: #99d5c9;
+  --ga-pine-600: #0f766e;
+  --ga-pine-700: #115e59;
+
+  --ga-crimson-50: #fef2f2;
+  --ga-crimson-200: #fecaca;
+  --ga-crimson-700: #b91c1c;
+
+  --ga-amber-50: #fffbeb;
+  --ga-amber-200: #fde68a;
+  --ga-amber-700: #b45309;
+
+  --ga-cobalt-50: #eff6ff;
+  --ga-cobalt-200: #bfdbfe;
+  --ga-cobalt-700: #1d4ed8;
+
+  /* Drafting Blueprint Grid Pattern */
+  --ga-grid-line: rgba(17, 17, 16, 0.038);
+  --ga-grid-size: 24px 24px;
+}
+
+@theme {
+  --color-paper: #faf9f5;
+  --color-surface: #ffffff;
+  --color-stone: #f3f2ee;
+  --color-ink: #111110;
+  --color-body: #3d3d3a;
+  --color-quiet: #666660;
+
+  --color-primary-50: #e7f4f0;
+  --color-primary-200: #99d5c9;
+  --color-primary-500: #0d9488;
+  --color-primary-600: #0f766e;
+  --color-primary-700: #115e59;
+
+  --color-danger-50: #fef2f2;
+  --color-danger-200: #fecaca;
+  --color-danger-600: #dc2626;
+  --color-danger-700: #b91c1c;
+
+  --color-warning-50: #fffbeb;
+  --color-warning-200: #fde68a;
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;
+
+  --color-info-50: #eff6ff;
+  --color-info-200: #bfdbfe;
+  --color-info-600: #2563eb;
+  --color-info-700: #1d4ed8;
+
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+}
