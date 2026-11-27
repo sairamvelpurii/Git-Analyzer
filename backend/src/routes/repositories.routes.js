@@ -38,10 +38,29 @@ const connectRepoSchema = {
   }),
 };
 
+const filesQuerySchema = {
+  params: repoIdParamsSchema.params,
+  query: z.object({
+    branch: z.string().trim().min(1).max(100).optional(),
+  }),
+};
+
 const fileQuerySchema = {
   params: repoIdParamsSchema.params,
   query: z.object({
     path: z.string().min(1, 'Query parameter path is required').max(500),
+    branch: z.string().trim().min(1).max(100).optional(),
+  }),
+};
+
+const symbolsQuerySchema = {
+  params: repoIdParamsSchema.params,
+  query: z.object({
+    q: z.string().max(200).optional().default(''),
+    branch: z.string().trim().min(1).max(100).optional(),
+    language: z.string().trim().min(1).max(50).optional(),
+    chunkType: z.string().trim().min(1).max(40).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
   }),
 };
 
@@ -70,7 +89,9 @@ router.get('/', validate(listQuerySchema), repoController.listRepositories);
 router.post('/', validate(connectRepoSchema), repoController.connectRepository);
 router.get('/:id', validate(repoIdParamsSchema), repoController.getRepository);
 router.delete('/:id', validate(repoIdParamsSchema), repoController.deleteRepository);
-router.get('/:id/files', validate(repoIdParamsSchema), repoController.getRepositoryFiles);
+router.get('/:id/branches', validate(repoIdParamsSchema), repoController.getRepositoryBranches);
+router.get('/:id/symbols', validate(symbolsQuerySchema), repoController.searchRepositorySymbols);
+router.get('/:id/files', validate(filesQuerySchema), repoController.getRepositoryFiles);
 router.get('/:id/file', validate(fileQuerySchema), repoController.getRepositoryFile);
 router.get(
   '/:id/pull-requests',

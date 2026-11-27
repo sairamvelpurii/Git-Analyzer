@@ -1,4 +1,6 @@
 import type {
+  BranchInfo,
+  CodeSymbol,
   Conversation,
   FileTreeNode,
   IndexingJob,
@@ -40,6 +42,7 @@ export const DEMO_REPOSITORIES: Repository[] = [
     description:
       'Production-oriented task management REST API built with Node.js, Express, MongoDB, and BullMQ queues.',
     defaultBranch: 'main',
+    indexedBranches: ['main', 'feature/webhook-replay'],
     language: 'TypeScript',
     languages: ['TypeScript', 'JavaScript', 'Dockerfile'],
     isPrivate: true,
@@ -700,3 +703,39 @@ Task management REST API built with Node.js, Express, MongoDB, and BullMQ.
 - \`src/routes/\` — Express REST API route definitions`,
   },
 };
+
+export const DEMO_BRANCHES: BranchInfo[] = [
+  { name: 'main', commitSha: 'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3', isProtected: true, isDefault: true, isIndexed: true },
+  { name: 'feature/webhook-replay', commitSha: 'c42d9a1234567890abcdef1234567890abcdef12', isProtected: false, isDefault: false, isIndexed: true },
+  { name: 'chore/deps-update', commitSha: 'f01b2c3d4e5f60718293a4b5c6d7e8f901234567', isProtected: false, isDefault: false, isIndexed: false },
+];
+
+export const DEMO_SYMBOLS: CodeSymbol[] = [
+  {
+    filePath: 'src/middleware/verifyWebhook.ts',
+    symbolName: 'verifyGitHubWebhook',
+    chunkType: 'function',
+    language: 'typescript',
+    startLine: 6,
+    endLine: 26,
+    branch: 'main',
+  },
+  {
+    filePath: 'src/middleware/auth.middleware.ts',
+    symbolName: 'authenticateJwt',
+    chunkType: 'function',
+    language: 'typescript',
+    startLine: 5,
+    endLine: 22,
+    branch: 'main',
+  },
+  {
+    filePath: 'src/services/queue.service.ts',
+    symbolName: 'enqueueTaskJob',
+    chunkType: 'function',
+    language: 'typescript',
+    startLine: 11,
+    endLine: 24,
+    branch: 'main',
+  },
+];

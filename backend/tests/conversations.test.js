@@ -202,4 +202,35 @@ describe('Phase 5 Conversations & Grounded RAG Q&A Persistence', () => {
     expect(stored[1].content).toBe('Tokens verify cleanly.');
     expect(stored[1].citations[0].filePath).toBe('src/auth.js');
   });
+
+  it('forwards optional branch scope to AI service during Q&A queries', async () => {
+    const owner = await registerWithRepo('branch-qa@example.com', 'completed', 4205);
+    let forwardedBranch = null;
+
+    const result = await conversationsService.chatWithRepository(
+      owner.user,
+      {
+        repositoryId: owner.repo._id.toString(),
+        message: 'Check branch filter logic',
+        branch: 'release/v2',
+      },
+      {
+        aiClient: {
+          queryCodebase: async (payload) => {
+            forwardedBranch = payload.branch;
+            return {
+              answer: 'Branch-scoped answer.',
+              citations: [],
+              provider: 'mock',
+              model: 'mock-model',
+              latency_ms: 42,
+            };
+          },
+        },
+      },
+    );
+
+    expect(forwardedBranch).toBe('release/v2');
+    expect(result.assistantMessage.content).toBe('Branch-scoped answer.');
+  });
 });

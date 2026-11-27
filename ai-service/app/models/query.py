@@ -17,6 +17,7 @@ class QueryRequest(BaseModel):
     repository_name: str = Field(default="repository")
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: int = Field(default=6, ge=1, le=20)
+    branch: str | None = Field(default=None)
     history: list[ChatHistoryMessage] = Field(default_factory=list)
     llm_provider: Literal["ollama", "groq", "openrouter", "mock"] | None = None
     llm_model: str | None = None
@@ -30,6 +31,7 @@ class CitationItem(BaseModel):
     start_line: int = Field(..., ge=1)
     end_line: int = Field(..., ge=1)
     score: float = Field(..., ge=0.0, le=1.0)
+    branch: str | None = None
     snippet: str
 
 

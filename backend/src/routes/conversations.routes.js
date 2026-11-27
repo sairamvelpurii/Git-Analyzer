@@ -34,6 +34,7 @@ const messageSchema = {
   body: z.object({
     content: z.string().trim().min(1, 'Question cannot be empty').max(2000),
     topK: z.coerce.number().int().min(1).max(20).default(6),
+    branch: z.string().trim().min(1).max(100).optional(),
   }),
 };
 

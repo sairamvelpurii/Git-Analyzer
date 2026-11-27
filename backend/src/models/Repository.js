@@ -46,6 +46,10 @@ const repositorySchema = new mongoose.Schema(
       required: true,
       default: 'main',
     },
+    indexedBranches: {
+      type: [String],
+      default: [],
+    },
     language: {
       type: String,
       default: null,

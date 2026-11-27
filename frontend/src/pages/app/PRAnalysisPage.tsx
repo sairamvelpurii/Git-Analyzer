@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, GitBranch, Play, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ExternalLink, GitBranch, Play, Send, ShieldCheck } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -37,9 +37,11 @@ export const PRAnalysisPage: React.FC = () => {
   const { pullRequest: detailedPr, reviews } = usePullRequestDetail(summaryPr?.id);
 
   const demoTriggerPrAnalysis = useWorkspaceStore((s) => s.triggerPrAnalysis);
+  const demoPublishReview = useWorkspaceStore((s) => s.publishDemoReview);
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
+  const [isPublishing, setIsPublishing] = useState(false);
 
   const pr = detailedPr ?? summaryPr;
   const review = reviews[0];
@@ -93,6 +95,40 @@ export const PRAnalysisPage: React.FC = () => {
     }
   };
 
+  const handlePublishReview = async (): Promise<void> => {
+    if (!review) return;
+    if (isDemoMode) {
+      demoPublishReview(pr.id);
+      addToast({
+        variant: 'success',
+        title: 'Review posted to GitHub (Demo)',
+        description: `Published AI summary and ${review.stats.total} findings to PR #${pr.githubPrNumber}.`,
+      });
+      return;
+    }
+
+    setIsPublishing(true);
+    try {
+      await prService.publishReview(pr.id, review.id);
+      await queryClient.invalidateQueries({
+        queryKey: ['pull-request-detail', pr.id],
+      });
+      addToast({
+        variant: 'success',
+        title: 'Review posted on GitHub',
+        description: `Published AI summary to PR #${pr.githubPrNumber}.`,
+      });
+    } catch (err) {
+      addToast({
+        variant: 'error',
+        title: 'Failed to post review on GitHub',
+        description: err instanceof Error ? err.message : 'Unexpected error',
+      });
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
   const selectedPatchFile = pr.files?.find(
     (f) => f.filename === (selectedFile ?? pr.files?.[0]?.filename),
   );
@@ -140,6 +176,30 @@ export const PRAnalysisPage: React.FC = () => {
             >
               {review ? 'Re-run Analysis' : 'Analyze PR'}
             </Button>
+
+            {review && (
+              review.publishedToGitHub ? (
+                <a
+                  href={review.githubReviewUrl || pr.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 border border-primary-600 bg-primary-50 text-xs font-medium text-primary-700 rounded-[2px] hover:bg-primary-100"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Posted on GitHub</span>
+                </a>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  isLoading={isPublishing}
+                  onClick={() => void handlePublishReview()}
+                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                >
+                  Post Review to GitHub
+                </Button>
+              )
+            )}
 
             <a
               href={pr.url}

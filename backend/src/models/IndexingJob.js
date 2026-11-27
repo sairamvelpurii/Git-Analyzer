@@ -45,6 +45,10 @@ const indexingJobSchema = new mongoose.Schema(
       required: true,
       match: /^[0-9a-f]{40}$/i,
     },
+    branch: {
+      type: String,
+      default: 'main',
+    },
     error: {
       type: String,
       default: null,

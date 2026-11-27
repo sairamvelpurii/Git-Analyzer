@@ -101,6 +101,7 @@ def _build_grounded_citations(selected_hits: list[dict[str, Any]]) -> list[Citat
                 start_line=max(1, int(hit.get("start_line", 1))),
                 end_line=max(1, int(hit.get("end_line", 1))),
                 score=max(0.0, min(1.0, float(hit.get("score", 0.0)))),
+                branch=hit.get("branch"),
                 snippet=snippet,
             )
         )
@@ -141,6 +142,7 @@ class RagPipeline:
             user_id=request.user_id,
             query_vector=query_vector,
             top_k=request.top_k,
+            branch=request.branch,
         )
         context_xml, selected = _format_delimited_context(hits)
         citations = _build_grounded_citations(selected)

@@ -14,6 +14,8 @@ from app.models.index import (
     IndexFileItem,
     IndexRequest,
     IndexResponse,
+    SymbolItem,
+    SymbolSearchResponse,
 )
 from app.services.chunker import chunk_file
 from app.services.embeddings import get_embedding_provider
@@ -71,6 +73,7 @@ def index_repository(payload: IndexRequest) -> IndexResponse:
         store.delete_repository_vectors(
             repository_id=payload.repository_id,
             user_id=payload.user_id,
+            branch=payload.branch,
         )
         return IndexResponse(
             repository_id=payload.repository_id,
@@ -125,6 +128,7 @@ def incremental_index_repository(payload: IncrementalIndexRequest) -> Incrementa
             repository_id=payload.repository_id,
             user_id=payload.user_id,
             file_paths=paths_to_clear,
+            branch=payload.branch,
         )
         all_chunks, vectors = _chunk_and_embed_files(payload.modified_files, settings)
         upserted = 0
@@ -162,16 +166,85 @@ def incremental_index_repository(payload: IncrementalIndexRequest) -> Incrementa
     )
 
 
+@router.get("/symbols", response_model=SymbolSearchResponse, status_code=status.HTTP_200_OK)
+def search_repository_symbols(
+    repository_id: str = Query(..., min_length=1),
+    user_id: str = Query(..., min_length=1),
+    q: str = Query(default="", max_length=200),
+    branch: str | None = Query(default=None),
+    language: str | None = Query(default=None),
+    chunk_type: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> SymbolSearchResponse:
+    """List or filter AST/brace-extracted symbols stored in Qdrant for one repository."""
+    settings = get_settings()
+    store = get_vector_store(settings)
+    try:
+        items = store.search_symbols(
+            repository_id=repository_id,
+            user_id=user_id,
+            query=q,
+            branch=branch,
+            language=language,
+            chunk_type=chunk_type,
+            limit=limit,
+        )
+    except Exception as exc:
+        logger.exception("Failed to search symbols for repository %s", repository_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Vector store error while searching symbols: {exc}",
+        ) from exc
+
+    return SymbolSearchResponse(
+        repository_id=repository_id,
+        query=q,
+        total=len(items),
+        symbols=[SymbolItem(**item) for item in items],
+    )
+
+
+@router.get("/index/{repository_id}/branches", status_code=status.HTTP_200_OK)
+def list_repository_indexed_branches(
+    repository_id: str,
+    user_id: str = Query(..., min_length=1),
+) -> dict[str, object]:
+    """List distinct branches indexed in Qdrant for (repository_id, user_id)."""
+    settings = get_settings()
+    store = get_vector_store(settings)
+    try:
+        branches = store.list_indexed_branches(
+            repository_id=repository_id,
+            user_id=user_id,
+        )
+    except Exception as exc:
+        logger.exception("Failed to list indexed branches for %s", repository_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Vector store error while listing branches: {exc}",
+        ) from exc
+
+    return {
+        "repository_id": repository_id,
+        "branches": branches,
+    }
+
+
 @router.delete("/index/{repository_id}", status_code=status.HTTP_200_OK)
 def delete_repository_index(
     repository_id: str,
     user_id: str = Query(..., min_length=1),
+    branch: str | None = Query(default=None),
 ) -> dict[str, object]:
-    """Delete all Qdrant vectors owned by (repository_id, user_id)."""
+    """Delete Qdrant vectors owned by (repository_id, user_id), optionally scoped to one branch."""
     settings = get_settings()
     store = get_vector_store(settings)
     try:
-        store.delete_repository_vectors(repository_id=repository_id, user_id=user_id)
+        store.delete_repository_vectors(
+            repository_id=repository_id,
+            user_id=user_id,
+            branch=branch,
+        )
     except Exception as exc:
         logger.exception("Failed to delete Qdrant vectors for repository %s", repository_id)
         raise HTTPException(
@@ -182,4 +255,5 @@ def delete_repository_index(
     return {
         "deleted": True,
         "repository_id": repository_id,
+        "branch": branch,
     }

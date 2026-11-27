@@ -15,6 +15,15 @@ const idParamSchema = {
   }),
 };
 
+const publishReviewSchema = {
+  params: idParamSchema.params,
+  body: z
+    .object({
+      reviewId: z.string().regex(objectIdRegex, 'Invalid review ID format').optional(),
+    })
+    .optional(),
+};
+
 const listSchema = {
   query: z.object({
     repositoryId: z.string().regex(objectIdRegex, 'Invalid repositoryId').optional(),
@@ -34,6 +43,11 @@ router.post(
   aiRateLimiter,
   validate(idParamSchema),
   pullRequestsController.triggerAnalyze,
+);
+router.post(
+  '/:id/publish',
+  validate(publishReviewSchema),
+  pullRequestsController.publishReview,
 );
 
 export default router;

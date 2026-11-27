@@ -7,6 +7,7 @@ import { Review } from '../models/Review.js';
 import { ApiError } from '../utils/apiError.js';
 import { ERROR_CODES } from '../utils/constants.js';
 import { detectLanguage } from '../utils/fileFilter.js';
+import * as aiService from './ai.service.js';
 import * as githubService from './github.service.js';
 
 /**
@@ -25,6 +26,7 @@ function serializeRepository(repoDoc, extras = {}) {
     owner: repoDoc.owner,
     description: repoDoc.description || '',
     defaultBranch: repoDoc.defaultBranch,
+    indexedBranches: repoDoc.indexedBranches || [],
     language: repoDoc.language,
     languages: repoDoc.languages || [],
     isPrivate: repoDoc.isPrivate,
@@ -189,6 +191,7 @@ export async function disconnectRepository(userId, repositoryId, purgeVectorsFn)
 export async function getRepositoryFiles(
   userId,
   repositoryId,
+  { branch } = {},
   ghClient = githubService,
 ) {
   const repo = await Repository.findOne({ _id: repositoryId, userId });
@@ -200,7 +203,7 @@ export async function getRepositoryFiles(
     repo.installationId,
     repo.owner,
     repo.name,
-    repo.defaultBranch,
+    branch || repo.defaultBranch,
   );
 }
 
@@ -211,6 +214,7 @@ export async function getRepositoryFileContent(
   userId,
   repositoryId,
   filePath,
+  { branch } = {},
   ghClient = githubService,
 ) {
   const repo = await Repository.findOne({ _id: repositoryId, userId });
@@ -223,11 +227,104 @@ export async function getRepositoryFileContent(
     repo.owner,
     repo.name,
     filePath,
-    repo.defaultBranch,
+    branch || repo.defaultBranch,
   );
 
   return {
     ...file,
     language: detectLanguage(file.path) || 'text',
   };
+}
+
+/**
+ * Lists GitHub branches + indexed branch badges for a repository owned by `userId`.
+ */
+export async function getRepositoryBranches(
+  userId,
+  repositoryId,
+  ghClient = githubService,
+) {
+  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+
+  const indexedSet = new Set(repo.indexedBranches || []);
+  if (repo.indexingStatus === 'completed' && indexedSet.size === 0) {
+    indexedSet.add(repo.defaultBranch);
+  }
+
+  let remoteBranches = [];
+  if (ghClient?.isGitHubAppConfigured?.() !== false && typeof ghClient?.listBranches === 'function') {
+    try {
+      remoteBranches = await ghClient.listBranches(
+        repo.installationId,
+        repo.owner,
+        repo.name,
+      );
+    } catch {
+      remoteBranches = [];
+    }
+  }
+
+  const byName = new Map();
+  for (const rb of remoteBranches) {
+    byName.set(rb.name, {
+      name: rb.name,
+      commitSha: rb.commitSha || '',
+      isProtected: Boolean(rb.isProtected),
+      isDefault: rb.name === repo.defaultBranch,
+      isIndexed: indexedSet.has(rb.name),
+    });
+  }
+
+  for (const name of [repo.defaultBranch, ...indexedSet]) {
+    if (name && !byName.has(name)) {
+      byName.set(name, {
+        name,
+        commitSha: name === repo.defaultBranch ? repo.lastIndexedCommit || '' : '',
+        isProtected: name === repo.defaultBranch,
+        isDefault: name === repo.defaultBranch,
+        isIndexed: indexedSet.has(name),
+      });
+    }
+  }
+
+  const branches = [...byName.values()].sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    if (a.isIndexed !== b.isIndexed) return a.isIndexed ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    repositoryId: repo._id.toString(),
+    defaultBranch: repo.defaultBranch,
+    indexedBranches: [...indexedSet],
+    branches,
+  };
+}
+
+/**
+ * Searches AST-extracted functions/classes in Qdrant after verifying repository ownership.
+ */
+export async function searchRepositorySymbols(
+  userId,
+  repositoryId,
+  { query = '', branch, language, chunkType, limit = 50 } = {},
+  aiClient = aiService,
+) {
+  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+
+  return aiClient.searchSymbols({
+    repositoryId: repo._id.toString(),
+    userId: userId.toString(),
+    query,
+    branch,
+    language,
+    chunkType,
+    limit,
+  });
 }

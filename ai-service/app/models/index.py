@@ -48,3 +48,24 @@ class IncrementalIndexResponse(BaseModel):
     chunks_upserted: int = Field(..., ge=0)
     total_chunks: int = Field(..., ge=0)
     collection: str
+
+
+class SymbolItem(BaseModel):
+    """AST or brace-derived symbol location extracted during repository indexing."""
+
+    file_path: str
+    symbol_name: str
+    chunk_type: str
+    language: str
+    start_line: int = Field(..., ge=1)
+    end_line: int = Field(..., ge=1)
+    branch: str = Field(default="main")
+
+
+class SymbolSearchResponse(BaseModel):
+    """Response returned by GET /api/v1/symbols."""
+
+    repository_id: str
+    query: str = ""
+    total: int = Field(..., ge=0)
+    symbols: list[SymbolItem]

@@ -256,7 +256,7 @@ async function saveAssistantTurn({
 export async function askQuestionInConversation(
   user,
   conversationId,
-  { content, topK = 6 },
+  { content, topK = 6, branch = null },
   { aiClient = aiService } = {},
 ) {
   const userId = user._id;
@@ -272,6 +272,7 @@ export async function askQuestionInConversation(
     repositoryName: repo.fullName,
     question: content,
     topK,
+    branch,
     history,
     llmProvider: user.preferredLlmProvider,
     llmModel: user.preferredLlmModel,
@@ -303,7 +304,7 @@ export async function askQuestionInConversation(
 export async function streamQuestionInConversation(
   user,
   conversationId,
-  { content, topK = 6 },
+  { content, topK = 6, branch = null },
   res,
   { aiClient = aiService } = {},
 ) {
@@ -320,6 +321,7 @@ export async function streamQuestionInConversation(
     repositoryName: repo.fullName,
     question: content,
     topK,
+    branch,
     history,
     llmProvider: user.preferredLlmProvider,
     llmModel: user.preferredLlmModel,
@@ -424,7 +426,7 @@ export async function streamQuestionInConversation(
  */
 export async function chatWithRepository(
   user,
-  { repositoryId, conversationId, message, topK = 6 },
+  { repositoryId, conversationId, message, topK = 6, branch = null },
   deps = {},
 ) {
   let targetId = conversationId;
@@ -436,5 +438,5 @@ export async function chatWithRepository(
     targetId = created.id;
   }
 
-  return askQuestionInConversation(user, targetId, { content: message, topK }, deps);
+  return askQuestionInConversation(user, targetId, { content: message, topK, branch }, deps);
 }

@@ -53,6 +53,7 @@ export interface Repository {
   owner: string;
   description: string;
   defaultBranch: string;
+  indexedBranches?: string[];
   language: string | null;
   languages: string[];
   isPrivate: boolean;
@@ -80,6 +81,7 @@ export interface IndexingJob {
     totalChunks: number;
   };
   commitSha: string;
+  branch?: string;
   error: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -181,6 +183,10 @@ export interface Review {
   };
   model: string;
   latencyMs: number;
+  publishedToGitHub?: boolean;
+  publishedAt?: string | null;
+  githubReviewId?: number | null;
+  githubReviewUrl?: string | null;
   createdAt: string;
 }
 
@@ -191,4 +197,29 @@ export interface FileTreeNode {
   language?: string;
   sizeBytes?: number;
   children?: FileTreeNode[];
+}
+
+export interface BranchInfo {
+  name: string;
+  commitSha: string;
+  isProtected: boolean;
+  isDefault: boolean;
+  isIndexed: boolean;
+}
+
+export interface RepositoryBranchesResponse {
+  repositoryId: string;
+  defaultBranch: string;
+  indexedBranches: string[];
+  branches: BranchInfo[];
+}
+
+export interface CodeSymbol {
+  filePath: string;
+  symbolName: string;
+  chunkType: string;
+  language: string;
+  startLine: number;
+  endLine: number;
+  branch: string;
 }

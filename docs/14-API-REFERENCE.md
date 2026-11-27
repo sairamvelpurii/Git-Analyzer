@@ -1904,3 +1904,17 @@ Health and readiness endpoint used by Docker Compose healthchecks and the Node.j
 ```bash
 curl -X GET http://localhost:8000/api/v1/health
 ```
+
+---
+
+## 9. Phase 9 Post-MVP Endpoints (Multi-Branch, Symbols & PR Publishing)
+
+| Surface | Endpoint | Description |
+| :--- | :--- | :--- |
+| **Backend** | `GET /api/repositories/:id/branches` | Lists GitHub branches merged with indexed branch status (`indexedBranches`). |
+| **Backend** | `GET /api/repositories/:id/symbols?q=&branch=` | Searches AST-extracted symbols (`function`, `class`, `method`) in Qdrant scoped by `userId`. |
+| **Backend** | `POST /api/pull-requests/:id/publish` | Publishes a completed AI PR review summary & findings comment onto GitHub via Octokit. |
+| **Backend** | `POST /api/conversations/:id/messages/stream` | Proxies live SSE (`text/event-stream`) token responses (supports optional `branch` filter). |
+| **AI Service** | `POST /api/v1/index/incremental` | Incrementally clears deleted/modified file vectors and re-embeds changed files on a branch. |
+| **AI Service** | `GET /api/v1/index/:repositoryId/branches` | Returns unique indexed branches persisted in Qdrant for a repository. |
+| **AI Service** | `GET /api/v1/symbols` | Direct symbol lookup in Qdrant payload metadata with match-relevance sorting. |

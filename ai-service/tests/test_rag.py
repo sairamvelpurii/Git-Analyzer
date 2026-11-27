@@ -176,3 +176,34 @@ async def test_rag_pipeline_returns_grounded_citations_and_handles_empty_context
     assert "event: token" in stream_res.text
     assert "event: done" in stream_res.text
     assert "backend/middleware/auth.js" in stream_res.text
+
+    # Branch filter isolates feature-branch query from main
+    client.post(
+        "/api/v1/index",
+        json={
+            "repository_id": "repo-rag-1",
+            "user_id": "user-rag-1",
+            "commit_sha": "7654321",
+            "branch": "feature/v2",
+            "files": [
+                {
+                    "path": "backend/middleware/v2_auth.js",
+                    "language": "javascript",
+                    "content": "export function verifyJwtV2(token) { return Boolean(token); }\n",
+                }
+            ],
+        },
+    )
+    branch_res = client.post(
+        "/api/v1/query",
+        json={
+            "repository_id": "repo-rag-1",
+            "user_id": "user-rag-1",
+            "repository_name": "acme/web",
+            "question": "How does verifyJwtV2 work?",
+            "branch": "feature/v2",
+        },
+    )
+    assert branch_res.status_code == 200
+    assert branch_res.json()["citations"][0]["file_path"] == "backend/middleware/v2_auth.js"
+    assert branch_res.json()["citations"][0]["branch"] == "feature/v2"

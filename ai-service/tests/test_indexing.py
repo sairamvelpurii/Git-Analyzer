@@ -275,3 +275,81 @@ def test_api_incremental_index_updates_and_removes_scoped_files():
     beta_hits = store.search("repo-inc-1", "user-inc-1", embedder.embed_query("beta_old"), top_k=5)
     assert any(h["file_path"] == "src/alpha.py" for h in alpha_hits)
     assert not any(h["file_path"] == "src/beta.py" for h in beta_hits)
+
+
+def test_api_multi_branch_indexing_and_symbol_search():
+    client = TestClient(app)
+
+    # Index main branch
+    client.post(
+        "/api/v1/index",
+        json={
+            "repository_id": "repo-multi-branch",
+            "user_id": "user-mb-1",
+            "commit_sha": "1111111",
+            "branch": "main",
+            "files": [
+                {
+                    "path": "src/auth.py",
+                    "language": "python",
+                    "content": "def verify_session(token):\n    return token == 'main'\n",
+                }
+            ],
+        },
+    )
+
+    # Index feature branch independently without erasing main
+    client.post(
+        "/api/v1/index",
+        json={
+            "repository_id": "repo-multi-branch",
+            "user_id": "user-mb-1",
+            "commit_sha": "2222222",
+            "branch": "feature/oauth2",
+            "files": [
+                {
+                    "path": "src/oauth.py",
+                    "language": "python",
+                    "content": (
+                        "class OAuthClient:\n"
+                        "    def exchange_code(self, code):\n"
+                        "        return code.strip()\n"
+                    ),
+                }
+            ],
+        },
+    )
+
+    branches_res = client.get(
+        "/api/v1/index/repo-multi-branch/branches",
+        params={"user_id": "user-mb-1"},
+    )
+    assert branches_res.status_code == 200
+    assert branches_res.json()["branches"] == ["feature/oauth2", "main"]
+
+    # Symbol search scoped across all branches or single branch
+    sym_res = client.get(
+        "/api/v1/symbols",
+        params={
+            "repository_id": "repo-multi-branch",
+            "user_id": "user-mb-1",
+            "q": "OAuth",
+        },
+    )
+    assert sym_res.status_code == 200
+    sym_data = sym_res.json()
+    assert sym_data["total"] == 1
+    assert sym_data["symbols"][0]["symbol_name"] == "OAuthClient"
+    assert sym_data["symbols"][0]["branch"] == "feature/oauth2"
+
+    # Branch-scoped deletion only clears feature branch, keeping main intact
+    del_res = client.delete(
+        "/api/v1/index/repo-multi-branch",
+        params={"user_id": "user-mb-1", "branch": "feature/oauth2"},
+    )
+    assert del_res.status_code == 200
+    branches_after = client.get(
+        "/api/v1/index/repo-multi-branch/branches",
+        params={"user_id": "user-mb-1"},
+    )
+    assert branches_after.json()["branches"] == ["main"]

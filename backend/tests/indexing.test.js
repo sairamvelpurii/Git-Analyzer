@@ -8,6 +8,7 @@ import { IndexingJob } from '../src/models/IndexingJob.js';
 import { Repository } from '../src/models/Repository.js';
 import { User } from '../src/models/User.js';
 import * as indexingService from '../src/services/indexing.service.js';
+import * as repositoryService from '../src/services/repository.service.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -222,5 +223,93 @@ describe('Phase 4 Indexing Pipeline, Worker Stages & Tenant Isolation', () => {
       .set('Authorization', `Bearer ${intruder.token}`);
     expect(intruderJobs.status).toBe(200);
     expect(intruderJobs.body.data.jobs).toHaveLength(0);
+  });
+
+  it('tracks multi-branch indexing, merges branch lists, and scopes symbol searches by userId', async () => {
+    const owner = await createUserAndRepo('multibranch@example.com', 9155);
+    const intruder = await createUserAndRepo('multibranch-intruder@example.com', 9156);
+    const branchSha = 'e'.repeat(40);
+
+    const mockGh = {
+      isGitHubAppConfigured: () => true,
+      getRepositoryDetails: async () => ({ headCommitSha: branchSha }),
+      listBranches: async () => [
+        { name: 'main', commitSha: 'a'.repeat(40), isProtected: true },
+        { name: 'feature/sso', commitSha: branchSha, isProtected: false },
+      ],
+      getRepositoryTree: async () => ({
+        commitSha: branchSha,
+        indexableFiles: [{ path: 'src/sso.js', size: 120 }],
+      }),
+      getFileContent: async () => ({
+        path: 'src/sso.js',
+        content: 'export function validateSsoAssertion(saml) { return Boolean(saml); }',
+      }),
+    };
+    const mockAi = {
+      indexRepositoryFiles: async () => ({ chunksCreated: 4 }),
+      searchSymbols: async (args) => ({
+        repositoryId: args.repositoryId,
+        query: args.query,
+        total: 1,
+        symbols: [
+          {
+            filePath: 'src/sso.js',
+            symbolName: 'validateSsoAssertion',
+            chunkType: 'function',
+            language: 'javascript',
+            startLine: 1,
+            endLine: 1,
+            branch: args.branch || 'feature/sso',
+          },
+        ],
+      }),
+    };
+
+    const result = await indexingService.triggerIndexing(
+      owner.userId,
+      owner.repo._id.toString(),
+      { branch: 'feature/sso' },
+      {
+        ghClient: mockGh,
+        aiClient: mockAi,
+        enqueueFn: async (_payload, fallback) => {
+          await fallback(_payload);
+          return { bullJobId: 'job-sso-1' };
+        },
+      },
+    );
+
+    expect(result.alreadyUpToDate).toBe(false);
+    expect(result.job.branch).toBe('feature/sso');
+
+    const branchesRes = await repositoryService.getRepositoryBranches(
+      owner.userId,
+      owner.repo._id.toString(),
+      mockGh,
+    );
+    expect(branchesRes.indexedBranches).toContain('feature/sso');
+    const ssoBranch = branchesRes.branches.find((b) => b.name === 'feature/sso');
+    expect(ssoBranch?.isIndexed).toBe(true);
+
+    const symbolsRes = await repositoryService.searchRepositorySymbols(
+      owner.userId,
+      owner.repo._id.toString(),
+      { query: 'validateSso', branch: 'feature/sso' },
+      mockAi,
+    );
+    expect(symbolsRes.total).toBe(1);
+    expect(symbolsRes.symbols[0].symbolName).toBe('validateSsoAssertion');
+
+    // HTTP route strictly enforces userId ownership on branches & symbols
+    const intruderBranches = await request(app)
+      .get(`/api/repositories/${owner.repo._id}/branches`)
+      .set('Authorization', `Bearer ${intruder.token}`);
+    expect(intruderBranches.status).toBe(404);
+
+    const intruderSymbols = await request(app)
+      .get(`/api/repositories/${owner.repo._id}/symbols?q=validate`)
+      .set('Authorization', `Bearer ${intruder.token}`);
+    expect(intruderSymbols.status).toBe(404);
   });
 });

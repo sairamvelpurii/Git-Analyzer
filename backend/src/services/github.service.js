@@ -219,10 +219,10 @@ export async function listInstallationRepositories(installationId) {
 /**
  * Fetches authoritative repository metadata and latest commit SHA on `branch`.
  */
-export async function getRepositoryDetails(installationId, owner, repo) {
+export async function getRepositoryDetails(installationId, owner, repo, targetBranch = null) {
   const octokit = await getInstallationOctokit(installationId);
   const { data } = await octokit.rest.repos.get({ owner, repo });
-  const branch = data.default_branch;
+  const branch = targetBranch || data.default_branch;
 
   let headCommitSha = null;
   try {
@@ -244,12 +244,29 @@ export async function getRepositoryDetails(installationId, owner, repo) {
     name: data.name,
     owner: data.owner.login,
     description: data.description || '',
-    defaultBranch: branch,
+    defaultBranch: data.default_branch,
     language: data.language || null,
     languages: Object.keys(langMap || {}),
     isPrivate: Boolean(data.private),
     headCommitSha,
   };
+}
+
+/**
+ * Lists Git branches available in a connected GitHub repository.
+ */
+export async function listBranches(installationId, owner, repo) {
+  const octokit = await getInstallationOctokit(installationId);
+  const { data } = await octokit.rest.repos.listBranches({
+    owner,
+    repo,
+    per_page: 100,
+  });
+  return (data || []).map((branch) => ({
+    name: branch.name,
+    commitSha: branch.commit?.sha || '',
+    isProtected: Boolean(branch.protected),
+  }));
 }
 
 /**
@@ -382,5 +399,31 @@ export async function getPullRequestDetailsAndFiles(
       deletions: file.deletions,
       patch: file.patch || null,
     })),
+  };
+}
+
+/**
+ * Publishes an AI code review summary comment directly onto a GitHub Pull Request.
+ */
+export async function createPullRequestReview(
+  installationId,
+  owner,
+  repo,
+  pullNumber,
+  { body, event = 'COMMENT' },
+) {
+  const octokit = await getInstallationOctokit(installationId);
+  const { data } = await octokit.rest.pulls.createReview({
+    owner,
+    repo,
+    pull_number: Number(pullNumber),
+    body,
+    event,
+  });
+
+  return {
+    id: data.id,
+    htmlUrl: data.html_url || null,
+    state: data.state,
   };
 }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ExternalLink, GitBranch, RefreshCw, MessageSquareCode, FileCode2, GitPullRequest } from 'lucide-react';
 import {
@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   ErrorState,
+  Select,
   StatusIndicator,
   Tabs,
 } from '@/components/ui';
@@ -16,6 +17,7 @@ import {
   useIndexingJobs,
   usePullRequests,
   useRepositories,
+  useRepositoryBranches,
 } from '@/hooks/useWorkspace';
 import { formatRelativeTime } from '@/utils/cn';
 
@@ -29,6 +31,14 @@ export const RepoDetailPage: React.FC = () => {
   const { data: pullRequests = [] } = usePullRequests(repoId);
 
   const repository = repositories.find((r) => r.id === repoId);
+  const { branches, indexedBranches } = useRepositoryBranches(repository?.id);
+  const [selectedBranch, setSelectedBranch] = useState<string>('');
+
+  useEffect(() => {
+    if (repository && !selectedBranch) {
+      setSelectedBranch(repository.defaultBranch);
+    }
+  }, [repository, selectedBranch]);
 
   if (!repository) {
     return (
@@ -41,6 +51,15 @@ export const RepoDetailPage: React.FC = () => {
       />
     );
   }
+
+  const targetBranch = selectedBranch || repository.defaultBranch;
+  const branchOptions =
+    branches.length > 0
+      ? branches.map((b) => ({
+          value: b.name,
+          label: `${b.name}${b.isIndexed ? ' (indexed)' : ''}`,
+        }))
+      : [{ value: repository.defaultBranch, label: repository.defaultBranch }];
 
   const latestJob = jobs.find((j) => j.repositoryId === repository.id);
   const isIndexing = repository.indexingStatus === 'indexing';
@@ -74,16 +93,26 @@ export const RepoDetailPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="w-44">
+              <Select
+                aria-label="Select branch to index"
+                value={targetBranch}
+                onChange={(e) => setSelectedBranch(e.target.value)}
+                options={branchOptions}
+              />
+            </div>
             <Button
               variant="outline"
               size="sm"
               disabled={isIndexing}
-              onClick={() => triggerIndexing(repository.id)}
+              onClick={() =>
+                triggerIndexing(repository.id, { branch: targetBranch, force: true })
+              }
               leftIcon={
                 <RefreshCw className={isIndexing ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
               }
             >
-              {isIndexing ? 'Indexing...' : 'Re-index Repo'}
+              {isIndexing ? 'Indexing...' : `Index ${targetBranch}`}
             </Button>
             <a
               href={`https://github.com/${repository.fullName}`}
@@ -165,6 +194,12 @@ export const RepoDetailPage: React.FC = () => {
               <dt className="text-quiet">Last Commit SHA</dt>
               <dd className="font-mono text-ink">
                 {repository.lastIndexedCommit?.slice(0, 10) ?? '—'}
+              </dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt className="text-quiet">Indexed Branches</dt>
+              <dd className="font-mono text-ink text-right">
+                {indexedBranches.length > 0 ? indexedBranches.join(', ') : repository.defaultBranch}
               </dd>
             </div>
             <div className="py-2.5 flex justify-between gap-4">

@@ -51,6 +51,7 @@ export function serializeIndexingJob(jobDoc, repositoryFullName = '') {
       totalChunks: jobDoc.progress?.totalChunks || 0,
     },
     commitSha: jobDoc.commitSha,
+    branch: jobDoc.branch || 'main',
     error: jobDoc.error || null,
     startedAt: jobDoc.startedAt,
     completedAt: jobDoc.completedAt,
@@ -82,14 +83,21 @@ export async function triggerIndexing(
     repo.installationId,
     repo.owner,
     repo.name,
+    targetBranch,
   );
   const headSha =
     details.headCommitSha && /^[0-9a-f]{40}$/i.test(details.headCommitSha)
       ? details.headCommitSha
       : repo.lastIndexedCommit || '0'.repeat(40);
 
+  const branchAlreadyIndexed =
+    targetBranch === repo.defaultBranch ||
+    (repo.indexedBranches || []).includes(targetBranch);
+
   if (
     !force &&
+    branchAlreadyIndexed &&
+    targetBranch === repo.defaultBranch &&
     repo.indexingStatus === 'completed' &&
     repo.lastIndexedCommit === headSha
   ) {
@@ -111,6 +119,7 @@ export async function triggerIndexing(
     status: 'queued',
     stage: 'queued',
     commitSha: headSha,
+    branch: targetBranch,
     progress: { totalFiles: 0, processedFiles: 0, totalChunks: 0 },
   });
 
@@ -213,7 +222,9 @@ export async function processIndexingJob(
       await IndexingJob.updateOne({ _id: indexingJobId, userId }, { $set: jobUpdate });
     }
     if (repoUpdate) {
-      await Repository.updateOne({ _id: repositoryId, userId }, { $set: repoUpdate });
+      const updateOp =
+        repoUpdate.$set || repoUpdate.$addToSet ? repoUpdate : { $set: repoUpdate };
+      await Repository.updateOne({ _id: repositoryId, userId }, updateOp);
     }
   };
 
@@ -310,11 +321,16 @@ export async function processIndexingJob(
         },
       },
       {
-        indexingStatus: 'completed',
-        lastIndexedAt: completedAt,
-        lastIndexedCommit: resolvedCommit,
-        totalFiles: downloadedFiles.length,
-        totalChunks: chunksCreated,
+        $set: {
+          indexingStatus: 'completed',
+          lastIndexedAt: completedAt,
+          lastIndexedCommit: resolvedCommit,
+          totalFiles: downloadedFiles.length,
+          totalChunks: chunksCreated,
+        },
+        $addToSet: {
+          indexedBranches: branch || 'main',
+        },
       },
     );
 

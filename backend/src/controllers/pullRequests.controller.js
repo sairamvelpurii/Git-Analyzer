@@ -98,3 +98,20 @@ export const getPullRequestReviews = asyncHandler(async (req, res) => {
     message: 'Pull request reviews retrieved',
   });
 });
+
+/**
+ * POST /api/pull-requests/:id/publish (and /api/pulls/:id/publish)
+ */
+export const publishReview = asyncHandler(async (req, res) => {
+  const review = await pullRequestsService.publishReviewToGitHub(
+    req.user._id,
+    req.params.id,
+    { reviewId: req.body?.reviewId },
+  );
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: { review },
+    message: 'Pull request review published to GitHub',
+  });
+});

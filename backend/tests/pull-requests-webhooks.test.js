@@ -324,4 +324,65 @@ describe('Phase 6 Pull Request Analysis & GitHub Webhook Security', () => {
     expect(updatedRepo.totalChunks).toBe(19);
     expect(updatedRepo.lastIndexedCommit).toBe('d'.repeat(40));
   });
+
+  it('publishes completed AI PR review comment back to GitHub and enforces userId ownership', async () => {
+    const owner = await seedUserAndPr('publish-owner@example.com', 6120);
+    const intruder = await seedUserAndPr('publish-intruder@example.com', 6121);
+
+    const review = await Review.create({
+      pullRequestId: owner.pr._id,
+      repositoryId: owner.repo._id,
+      userId: owner.userId,
+      summary: 'Checks token validation boundary cleanly.',
+      overallRisk: 'low',
+      findings: [
+        {
+          severity: 'medium',
+          category: 'security',
+          file: 'src/auth.js',
+          line: 14,
+          title: 'Validate token audience',
+          description: 'Verify aud claim when decoding JWT.',
+          suggestion: 'Pass audience option to jwt.verify.',
+          confidence: 0.91,
+        },
+      ],
+      model: 'openrouter/free',
+      latencyMs: 320,
+    });
+
+    let postedPayload = null;
+    const published = await pullRequestsService.publishReviewToGitHub(
+      owner.userId,
+      owner.pr._id.toString(),
+      { reviewId: review._id.toString() },
+      {
+        ghClient: {
+          createPullRequestReview: async (_inst, _owner, _name, _num, payload) => {
+            postedPayload = payload;
+            return {
+              id: 987654,
+              htmlUrl: 'https://github.com/acme/pr-repo/pull/42#pullrequestreview-987654',
+              state: 'COMMENTED',
+            };
+          },
+        },
+      },
+    );
+
+    expect(postedPayload.event).toBe('COMMENT');
+    expect(postedPayload.body).toContain(
+      `Git-Analyzer AI Code Review (PR #${owner.pr.githubPrNumber})`,
+    );
+    expect(postedPayload.body).toContain('Validate token audience');
+    expect(published.publishedToGitHub).toBe(true);
+    expect(published.githubReviewId).toBe(987654);
+
+    // Intruder cannot publish owner's review via REST endpoint
+    const intruderRes = await request(app)
+      .post(`/api/pull-requests/${owner.pr._id}/publish`)
+      .set('Authorization', `Bearer ${intruder.token}`)
+      .send({ reviewId: review._id.toString() });
+    expect(intruderRes.status).toBe(404);
+  });
 });

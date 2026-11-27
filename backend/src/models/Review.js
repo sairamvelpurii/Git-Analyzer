@@ -107,6 +107,22 @@ const reviewSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    publishedToGitHub: {
+      type: Boolean,
+      default: false,
+    },
+    publishedAt: {
+      type: Date,
+      default: null,
+    },
+    githubReviewId: {
+      type: Number,
+      default: null,
+    },
+    githubReviewUrl: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },

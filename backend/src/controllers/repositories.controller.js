@@ -66,12 +66,14 @@ export const deleteRepository = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/repositories/:id/files
+ * GET /api/repositories/:id/files?branch=...
  */
 export const getRepositoryFiles = asyncHandler(async (req, res) => {
+  const { branch } = req.validated?.query || req.query;
   const result = await repositoryService.getRepositoryFiles(
     req.user._id,
     req.params.id,
+    { branch },
   );
 
   return sendSuccess(res, {
@@ -82,19 +84,60 @@ export const getRepositoryFiles = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/repositories/:id/file?path=...
+ * GET /api/repositories/:id/file?path=...&branch=...
  */
 export const getRepositoryFile = asyncHandler(async (req, res) => {
-  const { path: filePath } = req.validated?.query || req.query;
+  const { path: filePath, branch } = req.validated?.query || req.query;
   const file = await repositoryService.getRepositoryFileContent(
     req.user._id,
     req.params.id,
     filePath,
+    { branch },
   );
 
   return sendSuccess(res, {
     statusCode: 200,
     data: { file },
     message: 'Repository file retrieved',
+  });
+});
+
+/**
+ * GET /api/repositories/:id/branches
+ */
+export const getRepositoryBranches = asyncHandler(async (req, res) => {
+  const result = await repositoryService.getRepositoryBranches(
+    req.user._id,
+    req.params.id,
+  );
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: result,
+    message: 'Repository branches retrieved',
+  });
+});
+
+/**
+ * GET /api/repositories/:id/symbols?q=...&branch=...
+ */
+export const searchRepositorySymbols = asyncHandler(async (req, res) => {
+  const query = req.validated?.query || req.query;
+  const result = await repositoryService.searchRepositorySymbols(
+    req.user._id,
+    req.params.id,
+    {
+      query: query.q || '',
+      branch: query.branch,
+      language: query.language,
+      chunkType: query.chunkType,
+      limit: query.limit,
+    },
+  );
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: result,
+    message: 'Repository symbols retrieved',
   });
 });

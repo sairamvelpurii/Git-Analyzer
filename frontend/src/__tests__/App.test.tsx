@@ -80,4 +80,26 @@ describe('Git-Analyzer Frontend Phase 1 Smoke & Flow Tests', () => {
     expect(screen.getByText(/helpful pull request checks/i)).toBeInTheDocument();
     expect(screen.queryByText(/connect only the repos you choose/i)).not.toBeInTheDocument();
   });
+
+  it('switches FileExplorerPage to AST Symbol Search and jumps to cited lines', () => {
+    useAuthStore.getState().demoLogin('maya.lin@example.edu', 'Maya Lin');
+    renderAtRoute('/app/repos/674a1d108e12ab0012c34001/files');
+
+    fireEvent.click(screen.getByRole('button', { name: /^symbols$/i }));
+    const symBtn = screen.getByRole('button', { name: /verifyGitHubWebhook/i });
+    expect(symBtn).toBeInTheDocument();
+
+    fireEvent.click(symBtn);
+    expect(screen.getByText('L6–26')).toBeInTheDocument();
+  });
+
+  it('publishes completed AI PR review on GitHub from PRAnalysisPage', async () => {
+    useAuthStore.getState().demoLogin('maya.lin@example.edu', 'Maya Lin');
+    renderAtRoute('/app/repos/674a1d108e12ab0012c34001/pulls/14');
+
+    const publishBtn = await screen.findByRole('button', { name: /post review to github/i });
+    fireEvent.click(publishBtn);
+
+    expect(await screen.findByText(/posted on github/i)).toBeInTheDocument();
+  });
 });

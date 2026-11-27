@@ -10,6 +10,7 @@ import {
   useConversationMessages,
   useConversations,
   useRepositories,
+  useRepositoryBranches,
 } from '@/hooks/useWorkspace';
 import { chatService } from '@/services/chatService';
 import { useAuthStore } from '@/stores/authStore';
@@ -50,6 +51,8 @@ export const ChatPage: React.FC = () => {
   const activeRepo =
     repositories.find((r) => r.id === selectedRepoId) ?? repositories[0];
   const { data: repoConversations = [] } = useConversations(activeRepo?.id);
+  const { indexedBranches } = useRepositoryBranches(activeRepo?.id);
+  const [selectedBranch, setSelectedBranch] = useState<string>('');
 
   const demoCreateConversation = useWorkspaceStore((s) => s.createConversation);
   const demoSendQuestion = useWorkspaceStore((s) => s.sendDemoQuestion);
@@ -128,11 +131,17 @@ export const ChatPage: React.FC = () => {
         setActiveConvId(targetConvId);
         setSearchParams({ conversationId: targetConvId });
       }
-      await chatService.streamMessage(targetConvId, question, {
-        onToken: (chunk) => {
-          setStreamingAnswer((prev) => prev + chunk);
+      await chatService.streamMessage(
+        targetConvId,
+        question,
+        {
+          onToken: (chunk) => {
+            setStreamingAnswer((prev) => prev + chunk);
+          },
         },
-      });
+        6,
+        selectedBranch || undefined,
+      );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['conversations'] }),
         queryClient.invalidateQueries({
@@ -187,16 +196,37 @@ export const ChatPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="w-full sm:w-72">
-          <Select
-            aria-label="Select repository for chat"
-            value={activeRepo?.id ?? ''}
-            onChange={(e) => handleRepoChange(e.target.value)}
-            options={repositories.map((r) => ({
-              value: r.id,
-              label: `${r.fullName} (${r.indexingStatus})`,
-            }))}
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+          <div className="w-full sm:w-64">
+            <Select
+              aria-label="Select repository for chat"
+              value={activeRepo?.id ?? ''}
+              onChange={(e) => {
+                setSelectedBranch('');
+                handleRepoChange(e.target.value);
+              }}
+              options={repositories.map((r) => ({
+                value: r.id,
+                label: `${r.fullName} (${r.indexingStatus})`,
+              }))}
+            />
+          </div>
+          {indexedBranches.length > 0 && (
+            <div className="w-full sm:w-44">
+              <Select
+                aria-label="Filter answers by indexed branch"
+                value={selectedBranch}
+                onChange={(e) => setSelectedBranch(e.target.value)}
+                options={[
+                  { value: '', label: 'All indexed branches' },
+                  ...indexedBranches.map((b) => ({
+                    value: b,
+                    label: `Branch: ${b}`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
         </div>
       </div>
 

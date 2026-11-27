@@ -7,6 +7,7 @@ import { repoService } from '@/services/repoService';
 import { useAuthStore } from '@/stores/authStore';
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import type { IndexingJob } from '@/types';
+import { DEMO_BRANCHES, DEMO_SYMBOLS } from '@/utils/mockData';
 import { apiRequest } from '@/services/apiClient';
 
 /**
@@ -85,15 +86,20 @@ export function useRepositories() {
   );
 
   const triggerIndexing = useCallback(
-    async (repositoryId: string, force = true) => {
+    async (
+      repositoryId: string,
+      options: boolean | { branch?: string; force?: boolean } = true,
+    ) => {
       if (isDemoMode) {
-        demoTriggerIndex(repositoryId);
+        const branch = typeof options === 'object' ? options.branch : undefined;
+        demoTriggerIndex(repositoryId, branch);
         return;
       }
-      await repoService.triggerIndexing(repositoryId, force);
+      await repoService.triggerIndexing(repositoryId, options);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['repositories'] }),
         queryClient.invalidateQueries({ queryKey: ['indexing-jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['repo-branches', repositoryId] }),
       ]);
     },
     [isDemoMode, demoTriggerIndex, queryClient],
@@ -260,6 +266,84 @@ export function usePullRequestDetail(pullRequestId?: string) {
   return {
     pullRequest: query.data?.pullRequest ?? null,
     reviews: query.data?.reviews ?? [],
+    isLoading: query.isLoading,
+  };
+}
+
+export function useRepositoryBranches(repositoryId?: string) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isDemoMode = useAuthStore((s) => s.isDemoMode);
+  const demoRepos = useWorkspaceStore((s) => s.repositories);
+  const liveEnabled = isAuthenticated && !isDemoMode && Boolean(repositoryId);
+
+  const query = useQuery({
+    queryKey: ['repo-branches', repositoryId, liveEnabled],
+    enabled: liveEnabled,
+    queryFn: () => repoService.getBranches(repositoryId!),
+  });
+
+  if (isDemoMode) {
+    const repo = demoRepos.find((r) => r.id === repositoryId);
+    const indexed = new Set(repo?.indexedBranches ?? [repo?.defaultBranch ?? 'main']);
+    return {
+      defaultBranch: repo?.defaultBranch ?? 'main',
+      indexedBranches: [...indexed],
+      branches: DEMO_BRANCHES.map((b) => ({
+        ...b,
+        isIndexed: indexed.has(b.name),
+      })),
+      isLoading: false,
+    };
+  }
+
+  return {
+    defaultBranch: query.data?.defaultBranch ?? 'main',
+    indexedBranches: query.data?.indexedBranches ?? [],
+    branches: query.data?.branches ?? [],
+    isLoading: query.isLoading,
+  };
+}
+
+export function useRepositorySymbols(
+  repositoryId?: string,
+  searchQuery = '',
+  branch?: string,
+) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isDemoMode = useAuthStore((s) => s.isDemoMode);
+  const liveEnabled = isAuthenticated && !isDemoMode && Boolean(repositoryId);
+
+  const query = useQuery({
+    queryKey: ['repo-symbols', repositoryId, searchQuery, branch ?? 'all', liveEnabled],
+    enabled: liveEnabled,
+    queryFn: () =>
+      repoService.searchSymbols(repositoryId!, {
+        query: searchQuery,
+        branch,
+        limit: 80,
+      }),
+  });
+
+  if (isDemoMode) {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = DEMO_SYMBOLS.filter((s) => {
+      if (branch && s.branch !== branch) return false;
+      if (!q) return true;
+      return (
+        s.symbolName.toLowerCase().includes(q) ||
+        s.filePath.toLowerCase().includes(q)
+      );
+    });
+    return {
+      symbols: filtered,
+      total: filtered.length,
+      isLoading: false,
+    };
+  }
+
+  return {
+    symbols: query.data?.symbols ?? [],
+    total: query.data?.total ?? 0,
     isLoading: query.isLoading,
   };
 }

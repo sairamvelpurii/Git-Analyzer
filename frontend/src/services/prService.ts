@@ -36,4 +36,15 @@ export const prService = {
     );
     return res.data;
   },
+
+  async publishReview(pullRequestId: string, reviewId?: string) {
+    const res = await apiRequest<{ review: Review }>(
+      `/pulls/${pullRequestId}/publish`,
+      {
+        method: 'POST',
+        body: JSON.stringify(reviewId ? { reviewId } : {}),
+      },
+    );
+    return res.data.review;
+  },
 };

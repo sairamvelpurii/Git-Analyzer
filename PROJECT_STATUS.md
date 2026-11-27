@@ -114,17 +114,26 @@ Status: COMPLETED (automated test suites passing; container files authored — h
 - [x] Root `.env.example` audited and updated to match actual ports and variables
 - [x] `README.md` and `PROJECT_STATUS.md` updated with verified state
 
+### ✅ Phase 9 — Post-MVP Intelligence & Integrations
+Status: COMPLETED
+- [x] **Multi-Branch Indexing & Branch-Scoped RAG Queries:** Isolated Qdrant vector storage and point IDs by `(repositoryId, userId, branch)`, added `GET /api/v1/index/{repository_id}/branches` (Python), `GET /api/repositories/:id/branches` (Express), branch-aware file explorer, branch selector in `RepoDetailPage`, and branch scope selector in `ChatPage`
+- [x] **AST Code Symbol Search:** Added `GET /api/v1/symbols` (Python) and `GET /api/repositories/:id/symbols` (Express) with ranking (`exact > prefix > substring`) and an interactive **Files | Symbols** sidebar toggle in `FileExplorerPage` for instant jump-to-definition
+- [x] **Publish AI PR Reviews to GitHub:** Added `createPullRequestReview` (Octokit), `formatReviewMarkdown`, `POST /api/pull-requests/:id/publish` (`Review.publishedToGitHub` + `githubReviewUrl` tracking), and a one-click **Post Review to GitHub** button on `PRAnalysisPage`
+- [x] **Model Context Protocol (MCP) Server (`mcp-server/`):** Implemented standalone Node 20 stdio JSON-RPC 2.0 MCP server exposing `list_repositories`, `search_codebase`, `search_symbols`, and `get_pull_request_reviews` to IDE coding assistants
+
 ## Latest Verified Test Results
 All checks ran cleanly after the final code edits:
 
 - **Frontend (`cd frontend`):**
   - `npm run typecheck`: exited `0` (0 TypeScript errors)
-  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `454 kB`)
-  - `npm test` (`vitest run`): `1 passed (1)` file, **`7 passed (7)`** tests (`src/__tests__/App.test.tsx`)
+  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `460 kB`)
+  - `npm test` (`vitest run`): `1 passed (1)` file, **`9 passed (9)`** tests (`src/__tests__/App.test.tsx`)
 - **Backend (`cd backend && npm test`):**
-  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`24 passed, 24 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
+  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`27 passed, 27 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
 - **AI Service (`cd ai-service && .\.venv\Scripts\python.exe -m pytest -v`):**
-  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`17 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
+  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`18 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
+- **MCP Server (`cd mcp-server && npm test`):**
+  - Node test runner: **`3 passed, 3 total`** tests (`tests/server.test.js`)
 - **Live Integration Smoke Check (`127.0.0.1:8000`):**
   - Verified live `fastembed` (`sentence-transformers/all-MiniLM-L6-v2`) chunk indexing into embedded disk Qdrant (`QDRANT_URL=local`), OpenRouter RAG query (`provider: openrouter`, `model: openrouter/free`), and vector cleanup (`deleted: true`).
 
@@ -155,4 +164,5 @@ cd ai-service && .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --p
 cd frontend && npm run typecheck && npm run build && npm test
 cd backend && npm test
 cd ai-service && .\.venv\Scripts\python.exe -m pytest -v
+cd mcp-server && npm test
 ```

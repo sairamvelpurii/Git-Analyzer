@@ -35,11 +35,12 @@ interface WorkspaceState {
   availableGithubRepos: typeof DEMO_AVAILABLE_GITHUB_REPOS;
 
   connectRepository: (githubId: number) => Repository | null;
-  triggerIndexing: (repositoryId: string) => void;
+  triggerIndexing: (repositoryId: string, branch?: string) => void;
   createConversation: (repositoryId: string, title?: string) => Conversation;
   sendDemoQuestion: (conversationId: string, question: string) => void;
   deleteConversation: (conversationId: string) => void;
   triggerPrAnalysis: (pullRequestId: string) => void;
+  publishDemoReview: (pullRequestId: string) => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -89,9 +90,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     return newRepo;
   },
 
-  triggerIndexing: (repositoryId) => {
+  triggerIndexing: (repositoryId, branch) => {
     const repo = get().repositories.find((r) => r.id === repositoryId);
     if (!repo) return;
+    const targetBranch = branch || repo.defaultBranch || 'main';
 
     const jobId = `job-${Date.now()}`;
     const targetFiles = repo.totalFiles > 0 ? repo.totalFiles : 36;
@@ -156,6 +158,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
                 indexingStatus: 'completed',
                 totalFiles: targetFiles,
                 totalChunks,
+                indexedBranches: Array.from(
+                  new Set([...(r.indexedBranches ?? [r.defaultBranch]), targetBranch]),
+                ),
                 lastIndexedAt: completedAt,
               }
             : r,
@@ -373,5 +378,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         },
       }));
     }, 1500);
+  },
+
+  publishDemoReview: (pullRequestId) => {
+    const existing = get().reviewsByPr[pullRequestId];
+    if (!existing) return;
+    set((state) => ({
+      reviewsByPr: {
+        ...state.reviewsByPr,
+        [pullRequestId]: {
+          ...existing,
+          publishedToGitHub: true,
+          publishedAt: new Date().toISOString(),
+          githubReviewId: 991234,
+          githubReviewUrl: 'https://github.com/maya-lin/taskflow-api/pull/42',
+        },
+      },
+    }));
   },
 }));

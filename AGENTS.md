@@ -147,6 +147,11 @@ Git-Analyzer/
 │   ├── requirements.txt
 │   ├── .env.example
 │   └── Dockerfile
+├── mcp-server/                  # Model Context Protocol (MCP) stdio server
+│   ├── src/                     # JSON-RPC 2.0 server & API client
+│   ├── tests/                   # Node test runner suite
+│   ├── README.md
+│   └── package.json
 ├── docker/
 │   ├── docker-compose.yml
 │   ├── docker-compose.dev.yml

@@ -119,14 +119,17 @@ export async function incrementalIndexRepository({
 }
 
 /**
- * Deletes all Qdrant vectors scoped to `(repositoryId, userId)`.
+ * Deletes Qdrant vectors scoped to `(repositoryId, userId)` (or one branch if given).
  * Logs a warning rather than blocking repository deletion if the AI service is offline.
  */
-export async function deleteRepositoryVectors(repositoryId, userId) {
+export async function deleteRepositoryVectors(repositoryId, userId, branch = null) {
   try {
     const client = buildClient(10000);
     await client.delete(`/api/v1/index/${encodeURIComponent(repositoryId.toString())}`, {
-      params: { user_id: userId.toString() },
+      params: {
+        user_id: userId.toString(),
+        ...(branch ? { branch } : {}),
+      },
     });
     return true;
   } catch (err) {
@@ -139,6 +142,50 @@ export async function deleteRepositoryVectors(repositoryId, userId) {
 }
 
 /**
+ * Queries AST/brace-extracted symbols stored in Qdrant (`GET /api/v1/symbols`).
+ */
+export async function searchSymbols({
+  repositoryId,
+  userId,
+  query = '',
+  branch = null,
+  language = null,
+  chunkType = null,
+  limit = 50,
+}) {
+  try {
+    const client = buildClient(15000);
+    const { data } = await client.get('/api/v1/symbols', {
+      params: {
+        repository_id: repositoryId.toString(),
+        user_id: userId.toString(),
+        q: query,
+        ...(branch ? { branch } : {}),
+        ...(language ? { language } : {}),
+        ...(chunkType ? { chunk_type: chunkType } : {}),
+        limit,
+      },
+    });
+    return {
+      repositoryId: data.repository_id,
+      query: data.query,
+      total: data.total,
+      symbols: (data.symbols || []).map((s) => ({
+        filePath: s.file_path,
+        symbolName: s.symbol_name,
+        chunkType: s.chunk_type,
+        language: s.language,
+        startLine: s.start_line,
+        endLine: s.end_line,
+        branch: s.branch,
+      })),
+    };
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to search repository symbols');
+  }
+}
+
+/**
  * Executes a RAG question against `POST /api/v1/query`.
  */
 export async function queryCodebase({
@@ -147,6 +194,7 @@ export async function queryCodebase({
   repositoryName,
   question,
   topK = 6,
+  branch = null,
   history = [],
   llmProvider,
   llmModel,
@@ -159,6 +207,7 @@ export async function queryCodebase({
       repository_name: repositoryName,
       question,
       top_k: topK,
+      branch: branch || null,
       history,
       llm_provider: llmProvider || null,
       llm_model: llmModel || null,
@@ -178,6 +227,7 @@ export async function openRagStream({
   repositoryName,
   question,
   topK = 6,
+  branch = null,
   history = [],
   llmProvider,
   llmModel,
@@ -192,6 +242,7 @@ export async function openRagStream({
         repository_name: repositoryName,
         question,
         top_k: topK,
+        branch: branch || null,
         history,
         llm_provider: llmProvider || null,
         llm_model: llmModel || null,

@@ -38,14 +38,19 @@ export const chatService = {
     return res.data;
   },
 
-  async postMessage(conversationId: string, content: string, topK = 6) {
+  async postMessage(
+    conversationId: string,
+    content: string,
+    topK = 6,
+    branch?: string,
+  ) {
     const res = await apiRequest<{
       conversation: Conversation;
       userMessage: Message;
       assistantMessage: Message;
     }>(`/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ content, topK }),
+      body: JSON.stringify({ content, topK, ...(branch ? { branch } : {}) }),
     });
     return res.data;
   },
@@ -59,6 +64,7 @@ export const chatService = {
     content: string,
     handlers: StreamHandlers,
     topK = 6,
+    branch?: string,
   ) {
     const token = getStoredToken();
     const response = await fetch(
@@ -70,7 +76,7 @@ export const chatService = {
           Accept: 'text/event-stream',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ content, topK }),
+        body: JSON.stringify({ content, topK, ...(branch ? { branch } : {}) }),
       },
     );
 
