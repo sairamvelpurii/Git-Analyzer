@@ -26,9 +26,10 @@ MANIFEST
 
 # Environment variables & secrets
 .env
-!.env.example
 .env.*
+!.env.example
 !.env.example.*
+!.env.*.example
 *.pem
 *.key
 
