@@ -4,6 +4,7 @@ import type {
   IndexingJob,
   Repository,
   RepositoryBranchesResponse,
+  RepositoryInsights,
 } from '@/types';
 import { apiRequest } from './apiClient';
 
@@ -107,6 +108,28 @@ export const repoService = {
       indexingStatus: Repository['indexingStatus'];
       job: IndexingJob | null;
     }>(`/repositories/${repoId}/index/status`);
+    return res.data;
+  },
+
+  async updateSettings(
+    repoId: string,
+    payload: { autoPublishPrReviews?: boolean; defaultBranch?: string },
+  ) {
+    const res = await apiRequest<{ repository: Repository }>(
+      `/repositories/${repoId}/settings`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+    return res.data.repository;
+  },
+
+  async getInsights(repoId: string, branch?: string) {
+    const suffix = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+    const res = await apiRequest<RepositoryInsights>(
+      `/repositories/${repoId}/insights${suffix}`,
+    );
     return res.data;
   },
 };

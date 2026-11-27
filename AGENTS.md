@@ -152,6 +152,9 @@ Git-Analyzer/
 │   ├── tests/                   # Node test runner suite
 │   ├── README.md
 │   └── package.json
+├── e2e/                         # Full-stack end-to-end integration test suite
+│   ├── full-workflow.test.js    # Express + MongoDB + FastAPI + Qdrant + MCP
+│   └── package.json
 ├── docker/
 │   ├── docker-compose.yml
 │   ├── docker-compose.dev.yml

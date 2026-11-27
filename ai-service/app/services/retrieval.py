@@ -424,6 +424,176 @@ class QdrantVectorStore:
         matches.sort(key=lambda item: (item[0], item[1]["file_path"], item[1]["start_line"]))
         return [item[1] for item in matches[:limit]]
 
+    def get_chunks_by_symbol_or_path(
+        self,
+        repository_id: str,
+        user_id: str,
+        identifiers: list[str],
+        branch: str | None = None,
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        """Retrieve exact code chunks whose symbolName or filePath matches query identifiers."""
+        cleaned = [term.strip().lower() for term in identifiers if term and len(term.strip()) >= 3]
+        if not cleaned:
+            return []
+
+        self.ensure_collection()
+        scope = self._scope_filter(
+            repository_id=repository_id,
+            user_id=user_id,
+            branch=branch,
+        )
+        matched: list[tuple[float, dict[str, Any]]] = []
+        offset: Any = None
+        seen_ids: set[str] = set()
+
+        for _ in range(8):
+            records, next_offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=scope,
+                limit=250,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for rec in records:
+                rec_id = str(rec.id)
+                if rec_id in seen_ids:
+                    continue
+                payload = dict(rec.payload or {})
+                sym = str(payload.get("symbolName") or "").lower()
+                fpath = str(payload.get("filePath") or "").lower()
+
+                score = 0.0
+                for term in cleaned:
+                    if sym and sym == term:
+                        score = max(score, 0.96)
+                    elif sym and term in sym:
+                        score = max(score, 0.86)
+                    elif fpath and fpath.endswith(term):
+                        score = max(score, 0.9)
+                    elif fpath and term in fpath:
+                        score = max(score, 0.8)
+
+                if score > 0:
+                    seen_ids.add(rec_id)
+                    matched.append(
+                        (
+                            score,
+                            {
+                                "id": rec_id,
+                                "score": round(score, 4),
+                                "file_path": payload.get("filePath", ""),
+                                "symbol_name": payload.get("symbolName"),
+                                "language": payload.get("language", "text"),
+                                "chunk_type": payload.get("chunkType", "sliding_window"),
+                                "start_line": int(payload.get("startLine", 1)),
+                                "end_line": int(payload.get("endLine", 1)),
+                                "branch": payload.get("branch", "main"),
+                                "content": payload.get("content", ""),
+                            },
+                        )
+                    )
+
+            if next_offset is None:
+                break
+            offset = next_offset
+
+        matched.sort(key=lambda item: item[0], reverse=True)
+        return [item[1] for item in matched[:limit]]
+
+    def get_repository_insights(
+        self,
+        repository_id: str,
+        user_id: str,
+        branch: str | None = None,
+    ) -> dict[str, Any]:
+        """Compute structural architecture metrics (languages, symbols, directories) from Qdrant."""
+        self.ensure_collection()
+        scope = self._scope_filter(
+            repository_id=repository_id,
+            user_id=user_id,
+            branch=branch,
+        )
+        lang_files: dict[str, set[str]] = {}
+        lang_chunks: dict[str, int] = {}
+        dir_files: dict[str, set[str]] = {}
+        dir_chunks: dict[str, int] = {}
+        symbol_counts: dict[str, int] = {
+            "function": 0,
+            "class": 0,
+            "method": 0,
+            "module": 0,
+            "sliding_window": 0,
+        }
+        unique_files: set[str] = set()
+        total_chunks = 0
+        offset: Any = None
+
+        for _ in range(16):
+            records, next_offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=scope,
+                limit=250,
+                offset=offset,
+                with_payload=["filePath", "language", "chunkType"],
+                with_vectors=False,
+            )
+            for rec in records:
+                total_chunks += 1
+                payload = dict(rec.payload or {})
+                fpath = str(payload.get("filePath") or "")
+                lang = str(payload.get("language") or "text")
+                ctype = str(payload.get("chunkType") or "sliding_window")
+
+                if fpath:
+                    unique_files.add(fpath)
+                    lang_files.setdefault(lang, set()).add(fpath)
+                    top_dir = fpath.split("/", 1)[0] if "/" in fpath else "(root)"
+                    dir_files.setdefault(top_dir, set()).add(fpath)
+                    dir_chunks[top_dir] = dir_chunks.get(top_dir, 0) + 1
+
+                lang_chunks[lang] = lang_chunks.get(lang, 0) + 1
+                symbol_counts[ctype] = symbol_counts.get(ctype, 0) + 1
+
+            if next_offset is None:
+                break
+            offset = next_offset
+
+        languages = sorted(
+            (
+                {
+                    "language": lang,
+                    "files": len(lang_files.get(lang, set())),
+                    "chunks": count,
+                }
+                for lang, count in lang_chunks.items()
+            ),
+            key=lambda x: x["chunks"],
+            reverse=True,
+        )
+        directories = sorted(
+            (
+                {
+                    "directory": d,
+                    "files": len(dir_files.get(d, set())),
+                    "chunks": count,
+                }
+                for d, count in dir_chunks.items()
+            ),
+            key=lambda x: x["chunks"],
+            reverse=True,
+        )[:10]
+
+        return {
+            "repository_id": repository_id,
+            "total_files": len(unique_files),
+            "total_chunks": total_chunks,
+            "languages": languages,
+            "directories": directories,
+            "symbol_breakdown": symbol_counts,
+        }
+
     def health_check(self) -> bool:
         """Verify Qdrant connectivity without raising unhandled exceptions."""
         try:

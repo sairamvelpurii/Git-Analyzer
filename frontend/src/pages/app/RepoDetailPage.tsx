@@ -18,14 +18,17 @@ import {
   usePullRequests,
   useRepositories,
   useRepositoryBranches,
+  useRepositoryInsights,
 } from '@/hooks/useWorkspace';
+import { useUiStore } from '@/stores/uiStore';
 import { formatRelativeTime } from '@/utils/cn';
 
 export const RepoDetailPage: React.FC = () => {
   const { repoId } = useParams<{ repoId: string }>();
   const navigate = useNavigate();
 
-  const { repositories, triggerIndexing } = useRepositories();
+  const { repositories, triggerIndexing, updateRepoSettings } = useRepositories();
+  const addToast = useUiStore((s) => s.addToast);
   const { data: jobs = [] } = useIndexingJobs();
   const { data: conversations = [] } = useConversations(repoId);
   const { data: pullRequests = [] } = usePullRequests(repoId);
@@ -33,6 +36,11 @@ export const RepoDetailPage: React.FC = () => {
   const repository = repositories.find((r) => r.id === repoId);
   const { branches, indexedBranches } = useRepositoryBranches(repository?.id);
   const [selectedBranch, setSelectedBranch] = useState<string>('');
+  const { insights } = useRepositoryInsights(
+    repository?.id,
+    selectedBranch || repository?.defaultBranch,
+  );
+  const [savingAutoPublish, setSavingAutoPublish] = useState(false);
 
   useEffect(() => {
     if (repository && !selectedBranch) {
@@ -206,6 +214,37 @@ export const RepoDetailPage: React.FC = () => {
               <dt className="text-quiet">Installation ID</dt>
               <dd className="font-mono text-ink">#{repository.installationId}</dd>
             </div>
+            <div className="py-3 flex items-center justify-between gap-4">
+              <div>
+                <dt className="text-ink font-medium">Auto-post PR Reviews</dt>
+                <dd className="text-xs text-quiet">
+                  Automatically post AI review findings onto GitHub PR threads.
+                </dd>
+              </div>
+              <Button
+                variant={repository.autoPublishPrReviews ? 'primary' : 'outline'}
+                size="sm"
+                isLoading={savingAutoPublish}
+                onClick={() => {
+                  setSavingAutoPublish(true);
+                  const nextVal = !repository.autoPublishPrReviews;
+                  void updateRepoSettings(repository.id, {
+                    autoPublishPrReviews: nextVal,
+                  })
+                    .then(() => {
+                      addToast({
+                        variant: 'success',
+                        title: nextVal
+                          ? 'Auto-post PR reviews enabled'
+                          : 'Auto-post PR reviews disabled',
+                      });
+                    })
+                    .finally(() => setSavingAutoPublish(false));
+                }}
+              >
+                {repository.autoPublishPrReviews ? 'Enabled' : 'Disabled'}
+              </Button>
+            </div>
           </dl>
         </Card>
 
@@ -253,6 +292,75 @@ export const RepoDetailPage: React.FC = () => {
           </div>
         </Card>
       </div>
+
+      {insights && insights.totalChunks > 0 && (
+        <Card className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-mono text-xs uppercase tracking-[0.06em] font-semibold text-ink">
+                Codebase Architecture Insights ({targetBranch})
+              </h2>
+              <p className="text-xs text-quiet mt-0.5">
+                AST symbol inventory and module distribution across {insights.totalFiles} indexed files.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 font-mono text-xs">
+              <Badge variant="neutral">Functions: {insights.symbolBreakdown.function ?? 0}</Badge>
+              <Badge variant="neutral">Classes: {insights.symbolBreakdown.class ?? 0}</Badge>
+              <Badge variant="neutral">Methods: {insights.symbolBreakdown.method ?? 0}</Badge>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-1">
+            <div className="space-y-2.5">
+              <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-quiet">
+                Top Modules by Indexed Chunks
+              </p>
+              {insights.directories.slice(0, 5).map((dir) => {
+                const pct = Math.max(
+                  6,
+                  Math.round((dir.chunks / Math.max(1, insights.totalChunks)) * 100),
+                );
+                return (
+                  <div key={dir.directory} className="space-y-1">
+                    <div className="flex justify-between font-mono text-xs">
+                      <span className="text-ink font-medium">{dir.directory}/</span>
+                      <span className="text-quiet">
+                        {dir.files} files · {dir.chunks} chunks
+                      </span>
+                    </div>
+                    <div className="h-2 bg-stone border border-[var(--ga-hairline)] rounded-[2px] overflow-hidden">
+                      <div
+                        className="h-full bg-primary-600"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-quiet">
+                Language Breakdown
+              </p>
+              <div className="divide-y divide-[var(--ga-hairline)] border border-[var(--ga-hairline)] rounded-[2px]">
+                {insights.languages.slice(0, 5).map((lang) => (
+                  <div
+                    key={lang.language}
+                    className="px-3 py-2 flex items-center justify-between font-mono text-xs"
+                  >
+                    <span className="text-ink font-medium">{lang.language}</span>
+                    <span className="text-quiet">
+                      {lang.files} files · {lang.chunks} chunks
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 };

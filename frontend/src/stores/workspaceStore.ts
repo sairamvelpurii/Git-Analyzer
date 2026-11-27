@@ -41,6 +41,10 @@ interface WorkspaceState {
   deleteConversation: (conversationId: string) => void;
   triggerPrAnalysis: (pullRequestId: string) => void;
   publishDemoReview: (pullRequestId: string) => void;
+  updateDemoRepoSettings: (
+    repositoryId: string,
+    settings: { autoPublishPrReviews?: boolean },
+  ) => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -394,6 +398,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           githubReviewUrl: 'https://github.com/maya-lin/taskflow-api/pull/42',
         },
       },
+    }));
+  },
+
+  updateDemoRepoSettings: (repositoryId, settings) => {
+    set((state) => ({
+      repositories: state.repositories.map((r) =>
+        r.id === repositoryId ? { ...r, ...settings } : r,
+      ),
     }));
   },
 }));

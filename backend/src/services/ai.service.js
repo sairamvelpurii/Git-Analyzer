@@ -186,6 +186,38 @@ export async function searchSymbols({
 }
 
 /**
+ * Fetches structural codebase metrics (`GET /api/v1/index/:repositoryId/insights`).
+ */
+export async function getRepositoryInsights({
+  repositoryId,
+  userId,
+  branch = null,
+}) {
+  try {
+    const client = buildClient(15000);
+    const { data } = await client.get(
+      `/api/v1/index/${encodeURIComponent(repositoryId.toString())}/insights`,
+      {
+        params: {
+          user_id: userId.toString(),
+          ...(branch ? { branch } : {}),
+        },
+      },
+    );
+    return {
+      repositoryId: data.repository_id,
+      totalFiles: data.total_files,
+      totalChunks: data.total_chunks,
+      languages: data.languages || [],
+      directories: data.directories || [],
+      symbolBreakdown: data.symbol_breakdown || {},
+    };
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to compute repository architecture insights');
+  }
+}
+
+/**
  * Executes a RAG question against `POST /api/v1/query`.
  */
 export async function queryCodebase({

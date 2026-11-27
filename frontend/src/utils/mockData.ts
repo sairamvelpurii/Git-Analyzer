@@ -7,6 +7,7 @@ import type {
   Message,
   PullRequest,
   Repository,
+  RepositoryInsights,
   Review,
   User,
 } from '@/types';
@@ -739,3 +740,28 @@ export const DEMO_SYMBOLS: CodeSymbol[] = [
     branch: 'main',
   },
 ];
+
+export const DEMO_INSIGHTS: RepositoryInsights = {
+  repositoryId: '674a1d108e12ab0012c34001',
+  totalFiles: 68,
+  totalChunks: 412,
+  languages: [
+    { language: 'typescript', files: 46, chunks: 298 },
+    { language: 'javascript', files: 14, chunks: 84 },
+    { language: 'dockerfile', files: 2, chunks: 10 },
+    { language: 'markdown', files: 6, chunks: 20 },
+  ],
+  directories: [
+    { directory: 'src', files: 52, chunks: 342 },
+    { directory: 'tests', files: 10, chunks: 48 },
+    { directory: 'docs', files: 4, chunks: 14 },
+    { directory: '(root)', files: 2, chunks: 8 },
+  ],
+  symbolBreakdown: {
+    function: 148,
+    class: 24,
+    method: 86,
+    module: 68,
+    sliding_window: 86,
+  },
+};

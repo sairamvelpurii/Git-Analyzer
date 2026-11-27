@@ -27,6 +27,7 @@ function serializeRepository(repoDoc, extras = {}) {
     description: repoDoc.description || '',
     defaultBranch: repoDoc.defaultBranch,
     indexedBranches: repoDoc.indexedBranches || [],
+    autoPublishPrReviews: Boolean(repoDoc.autoPublishPrReviews),
     language: repoDoc.language,
     languages: repoDoc.languages || [],
     isPrivate: repoDoc.isPrivate,
@@ -326,5 +327,54 @@ export async function searchRepositorySymbols(
     language,
     chunkType,
     limit,
+  });
+}
+
+/**
+ * Updates per-repository preferences (`autoPublishPrReviews`, `defaultBranch`) owned by `userId`.
+ */
+export async function updateRepositorySettings(
+  userId,
+  repositoryId,
+  { autoPublishPrReviews, defaultBranch } = {},
+) {
+  const updates = {};
+  if (typeof autoPublishPrReviews === 'boolean') {
+    updates.autoPublishPrReviews = autoPublishPrReviews;
+  }
+  if (typeof defaultBranch === 'string' && defaultBranch.trim()) {
+    updates.defaultBranch = defaultBranch.trim();
+  }
+
+  const repo = await Repository.findOneAndUpdate(
+    { _id: repositoryId, userId },
+    { $set: updates },
+    { returnDocument: 'after' },
+  );
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+
+  return serializeRepository(repo);
+}
+
+/**
+ * Retrieves structural module/symbol/directory insights from Qdrant after verifying ownership.
+ */
+export async function getRepositoryInsights(
+  userId,
+  repositoryId,
+  { branch } = {},
+  aiClient = aiService,
+) {
+  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+
+  return aiClient.getRepositoryInsights({
+    repositoryId: repo._id.toString(),
+    userId: userId.toString(),
+    branch: branch || null,
   });
 }

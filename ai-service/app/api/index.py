@@ -14,6 +14,7 @@ from app.models.index import (
     IndexFileItem,
     IndexRequest,
     IndexResponse,
+    RepositoryInsightsResponse,
     SymbolItem,
     SymbolSearchResponse,
 )
@@ -228,6 +229,35 @@ def list_repository_indexed_branches(
         "repository_id": repository_id,
         "branches": branches,
     }
+
+
+@router.get(
+    "/index/{repository_id}/insights",
+    response_model=RepositoryInsightsResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_repository_insights(
+    repository_id: str,
+    user_id: str = Query(..., min_length=1),
+    branch: str | None = Query(default=None),
+) -> RepositoryInsightsResponse:
+    """Return directory, language, and symbol breakdowns for one repository."""
+    settings = get_settings()
+    store = get_vector_store(settings)
+    try:
+        stats = store.get_repository_insights(
+            repository_id=repository_id,
+            user_id=user_id,
+            branch=branch,
+        )
+    except Exception as exc:
+        logger.exception("Failed to compute Qdrant insights for %s", repository_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Vector store error while computing insights: {exc}",
+        ) from exc
+
+    return RepositoryInsightsResponse(**stats)
 
 
 @router.delete("/index/{repository_id}", status_code=status.HTTP_200_OK)

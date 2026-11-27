@@ -72,6 +72,20 @@ const triggerIndexSchema = {
   }),
 };
 
+const settingsUpdateSchema = {
+  params: repoIdParamsSchema.params,
+  body: z
+    .object({
+      autoPublishPrReviews: z.boolean().optional(),
+      defaultBranch: z.string().trim().min(1).max(100).optional(),
+    })
+    .refine(
+      (data) =>
+        data.autoPublishPrReviews !== undefined || data.defaultBranch !== undefined,
+      { message: 'Provide at least one setting field to update' },
+    ),
+};
+
 const repoPrListSchema = {
   params: repoIdParamsSchema.params,
   query: z.object({
@@ -88,9 +102,11 @@ router.use(requireAuth);
 router.get('/', validate(listQuerySchema), repoController.listRepositories);
 router.post('/', validate(connectRepoSchema), repoController.connectRepository);
 router.get('/:id', validate(repoIdParamsSchema), repoController.getRepository);
+router.patch('/:id/settings', validate(settingsUpdateSchema), repoController.updateRepositorySettings);
 router.delete('/:id', validate(repoIdParamsSchema), repoController.deleteRepository);
 router.get('/:id/branches', validate(repoIdParamsSchema), repoController.getRepositoryBranches);
 router.get('/:id/symbols', validate(symbolsQuerySchema), repoController.searchRepositorySymbols);
+router.get('/:id/insights', validate(filesQuerySchema), repoController.getRepositoryInsights);
 router.get('/:id/files', validate(filesQuerySchema), repoController.getRepositoryFiles);
 router.get('/:id/file', validate(fileQuerySchema), repoController.getRepositoryFile);
 router.get(

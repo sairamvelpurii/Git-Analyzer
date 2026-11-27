@@ -385,4 +385,67 @@ describe('Phase 6 Pull Request Analysis & GitHub Webhook Security', () => {
       .send({ reviewId: review._id.toString() });
     expect(intruderRes.status).toBe(404);
   });
+
+  it('auto-publishes completed PR review when repository autoPublishPrReviews is enabled', async () => {
+    const owner = await seedUserAndPr('auto-pub@example.com', 6135);
+    await Repository.updateOne(
+      { _id: owner.repo._id },
+      { $set: { autoPublishPrReviews: true } },
+    );
+
+    let autoPosted = false;
+    const review = await pullRequestsService.processPrAnalysisJob(
+      {
+        pullRequestId: owner.pr._id.toString(),
+        repositoryId: owner.repo._id.toString(),
+        userId: owner.userId,
+        installationId: owner.repo.installationId,
+        owner: owner.repo.owner,
+        name: owner.repo.name,
+        githubPrNumber: owner.pr.githubPrNumber,
+        headSha: owner.pr.headSha,
+      },
+      {
+        ghClient: {
+          getPullRequestDetailsAndFiles: async () => ({
+            pullRequest: {
+              title: 'Auto publish PR check',
+              description: '',
+              headSha: owner.pr.headSha,
+              state: 'open',
+              changedFiles: 1,
+              additions: 2,
+              deletions: 0,
+            },
+            files: [
+              {
+                filename: 'src/index.js',
+                status: 'modified',
+                additions: 2,
+                deletions: 0,
+                patch: '@@ -1,1 +1,3 @@\n+export const ok = true;',
+              },
+            ],
+          }),
+          createPullRequestReview: async () => {
+            autoPosted = true;
+            return { id: 554433, htmlUrl: 'https://github.com/acme/pr/12', state: 'COMMENTED' };
+          },
+        },
+        aiClient: {
+          analyzePullRequest: async () => ({
+            summary: 'Looks good.',
+            overall_risk: 'low',
+            model: 'openrouter/free',
+            latency_ms: 150,
+            findings: [],
+          }),
+        },
+      },
+    );
+
+    expect(autoPosted).toBe(true);
+    expect(review.publishedToGitHub).toBe(true);
+    expect(review.githubReviewId).toBe(554433);
+  });
 });

@@ -1,0 +1,10 @@
+{
+  "name": "git-analyzer-e2e",
+  "version": "0.1.0",
+  "description": "End-to-end full-stack verification connecting Express + MongoDB + Python FastAPI AI Service + Qdrant + MCP Server over real HTTP.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test full-workflow.test.js"
+  },
+  "license": "MIT"
+}

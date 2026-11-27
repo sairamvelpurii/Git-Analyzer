@@ -311,5 +311,19 @@ describe('Phase 4 Indexing Pipeline, Worker Stages & Tenant Isolation', () => {
       .get(`/api/repositories/${owner.repo._id}/symbols?q=validate`)
       .set('Authorization', `Bearer ${intruder.token}`);
     expect(intruderSymbols.status).toBe(404);
+
+    // Owner updates repository settings (`autoPublishPrReviews`), intruder is rejected
+    const patchOwner = await request(app)
+      .patch(`/api/repositories/${owner.repo._id}/settings`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ autoPublishPrReviews: true });
+    expect(patchOwner.status).toBe(200);
+    expect(patchOwner.body.data.repository.autoPublishPrReviews).toBe(true);
+
+    const patchIntruder = await request(app)
+      .patch(`/api/repositories/${owner.repo._id}/settings`)
+      .set('Authorization', `Bearer ${intruder.token}`)
+      .send({ autoPublishPrReviews: false });
+    expect(patchIntruder.status).toBe(404);
   });
 });

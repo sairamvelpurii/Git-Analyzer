@@ -50,6 +50,10 @@ const repositorySchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    autoPublishPrReviews: {
+      type: Boolean,
+      default: false,
+    },
     language: {
       type: String,
       default: null,

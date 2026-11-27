@@ -90,6 +90,9 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             {typeof message.metadata.latencyMs === 'number' && (
               <span>latency: {message.metadata.latencyMs}ms</span>
             )}
+            {message.metadata.agentTrace && message.metadata.agentTrace.length > 0 && (
+              <span>pipeline: {message.metadata.agentTrace.join(' → ')}</span>
+            )}
           </div>
         )}
       </Card>

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, GitBranch, Play, Send, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, GitBranch, Play, Send, ShieldCheck } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -129,6 +129,33 @@ export const PRAnalysisPage: React.FC = () => {
     }
   };
 
+  const handleExportMarkdown = (): void => {
+    if (!review) return;
+    const lines = [
+      `# PR #${pr.githubPrNumber}: ${pr.title}`,
+      '',
+      `**Overall Risk:** ${review.overallRisk.toUpperCase()} | **Model:** ${review.model}`,
+      '',
+      '## Summary',
+      review.summary,
+      '',
+      '## Findings',
+      ...review.findings.map(
+        (f) =>
+          `- **[${f.severity.toUpperCase()}] (${f.category}) \`${f.file}:${f.line}\` — ${f.title}**\n  ${f.description}${
+            f.suggestion ? `\n  > Suggestion: ${f.suggestion}` : ''
+          }`,
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pr-${pr.githubPrNumber}-review.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const selectedPatchFile = pr.files?.find(
     (f) => f.filename === (selectedFile ?? pr.files?.[0]?.filename),
   );
@@ -199,6 +226,17 @@ export const PRAnalysisPage: React.FC = () => {
                   Post Review to GitHub
                 </Button>
               )
+            )}
+
+            {review && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportMarkdown}
+                leftIcon={<Download className="h-3.5 w-3.5" />}
+              >
+                Export .md
+              </Button>
             )}
 
             <a

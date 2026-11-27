@@ -207,3 +207,28 @@ async def test_rag_pipeline_returns_grounded_citations_and_handles_empty_context
     assert branch_res.status_code == 200
     assert branch_res.json()["citations"][0]["file_path"] == "backend/middleware/v2_auth.js"
     assert branch_res.json()["citations"][0]["branch"] == "feature/v2"
+    assert branch_res.json()["agent_trace"] == [
+        "planner",
+        "retriever",
+        "symbol_tracer",
+        "verifier",
+        "synthesizer",
+    ]
+
+
+def test_agentic_hybrid_reranking_boosts_matching_symbol_over_weak_dense_hit():
+    from app.services.rag_pipeline import _extract_code_identifiers, hybrid_rerank_hits
+
+    ids = _extract_code_identifiers("Where is verifyGitHubWebhook defined in auth.routes.ts?")
+    assert "verifyGitHubWebhook" in ids
+    assert "auth.routes.ts" in ids
+
+    dense_hits = [
+        {"id": "1", "file_path": "src/other.ts", "symbol_name": "helperFn", "start_line": 1, "end_line": 5, "score": 0.72},
+    ]
+    symbol_hits = [
+        {"id": "2", "file_path": "src/webhook.ts", "symbol_name": "verifyGitHubWebhook", "start_line": 10, "end_line": 30, "score": 0.90},
+    ]
+    ranked = hybrid_rerank_hits("Where is verifyGitHubWebhook defined?", dense_hits, symbol_hits, top_k=5)
+    assert ranked[0]["symbol_name"] == "verifyGitHubWebhook"
+    assert ranked[0]["score"] == 1.0

@@ -47,6 +47,7 @@ const messageSchema = new mongoose.Schema(
       tokenCount: { type: Number, min: 0, default: null },
       model: { type: String, default: null },
       latencyMs: { type: Number, min: 0, default: null },
+      agentTrace: { type: [String], default: [] },
     },
   },
   {

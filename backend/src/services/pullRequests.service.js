@@ -425,6 +425,25 @@ export async function processPrAnalysisJob(
       },
     );
 
+    const repoConfig = await Repository.findOne({ _id: repositoryId, userId }).select(
+      'autoPublishPrReviews',
+    );
+    if (repoConfig?.autoPublishPrReviews) {
+      try {
+        return await publishReviewToGitHub(
+          userId,
+          pullRequestId,
+          { reviewId: reviewDoc._id.toString() },
+          { ghClient },
+        );
+      } catch (pubErr) {
+        logger.warn('Auto-publishing PR review to GitHub failed cleanly', {
+          pullRequestId,
+          error: pubErr.message,
+        });
+      }
+    }
+
     return serializeReview(reviewDoc, ghMeta.headSha || payload.headSha || '');
   } catch (err) {
     logger.error('PR analysis job failed', {

@@ -98,8 +98,22 @@ describe('Git-Analyzer Frontend Phase 1 Smoke & Flow Tests', () => {
     renderAtRoute('/app/repos/674a1d108e12ab0012c34001/pulls/14');
 
     const publishBtn = await screen.findByRole('button', { name: /post review to github/i });
+    expect(screen.getByRole('button', { name: /export \.md/i })).toBeInTheDocument();
     fireEvent.click(publishBtn);
 
     expect(await screen.findByText(/posted on github/i)).toBeInTheDocument();
+  });
+
+  it('displays codebase architecture insights and auto-publish toggle on RepoDetailPage', async () => {
+    useAuthStore.getState().demoLogin('maya.lin@example.edu', 'Maya Lin');
+    renderAtRoute('/app/repos/674a1d108e12ab0012c34001');
+
+    expect(
+      await screen.findByText(/codebase architecture insights/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/functions: 148/i)).toBeInTheDocument();
+    const toggleBtn = screen.getByRole('button', { name: /disabled/i });
+    fireEvent.click(toggleBtn);
+    expect(await screen.findByRole('button', { name: /enabled/i })).toBeInTheDocument();
   });
 });

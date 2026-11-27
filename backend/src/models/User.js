@@ -59,12 +59,12 @@ const userSchema = new mongoose.Schema(
     },
     preferredLlmProvider: {
       type: String,
-      enum: LLM_PROVIDERS,
-      default: () => config.defaultLlmProvider,
+      enum: [...LLM_PROVIDERS, null],
+      default: () => config.defaultLlmProvider || null,
     },
     preferredLlmModel: {
       type: String,
-      default: () => config.defaultLlmModel,
+      default: () => config.defaultLlmModel || null,
     },
     connectedAt: {
       type: Date,

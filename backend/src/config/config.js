@@ -58,6 +58,6 @@ export const config = Object.freeze({
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
   aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000',
   aiInternalSecret: process.env.AI_INTERNAL_SECRET || '',
-  defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || 'ollama',
-  defaultLlmModel: process.env.DEFAULT_LLM_MODEL || 'qwen2.5-coder:7b',
+  defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || '',
+  defaultLlmModel: process.env.DEFAULT_LLM_MODEL || '',
 });

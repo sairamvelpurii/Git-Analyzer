@@ -69,3 +69,26 @@ class SymbolSearchResponse(BaseModel):
     query: str = ""
     total: int = Field(..., ge=0)
     symbols: list[SymbolItem]
+
+
+class LanguageBreakdownItem(BaseModel):
+    language: str
+    files: int = Field(..., ge=0)
+    chunks: int = Field(..., ge=0)
+
+
+class DirectoryBreakdownItem(BaseModel):
+    directory: str
+    files: int = Field(..., ge=0)
+    chunks: int = Field(..., ge=0)
+
+
+class RepositoryInsightsResponse(BaseModel):
+    """Structural codebase metrics computed from Qdrant chunk & symbol payloads."""
+
+    repository_id: str
+    total_files: int = Field(..., ge=0)
+    total_chunks: int = Field(..., ge=0)
+    languages: list[LanguageBreakdownItem]
+    directories: list[DirectoryBreakdownItem]
+    symbol_breakdown: dict[str, int]

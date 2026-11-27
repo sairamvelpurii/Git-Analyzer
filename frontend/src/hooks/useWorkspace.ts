@@ -7,7 +7,7 @@ import { repoService } from '@/services/repoService';
 import { useAuthStore } from '@/stores/authStore';
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import type { IndexingJob } from '@/types';
-import { DEMO_BRANCHES, DEMO_SYMBOLS } from '@/utils/mockData';
+import { DEMO_BRANCHES, DEMO_INSIGHTS, DEMO_SYMBOLS } from '@/utils/mockData';
 import { apiRequest } from '@/services/apiClient';
 
 /**
@@ -31,6 +31,7 @@ export function useRepositories() {
   const demoAvailable = useWorkspaceStore((s) => s.availableGithubRepos);
   const demoConnect = useWorkspaceStore((s) => s.connectRepository);
   const demoTriggerIndex = useWorkspaceStore((s) => s.triggerIndexing);
+  const demoUpdateSettings = useWorkspaceStore((s) => s.updateDemoRepoSettings);
 
   const liveEnabled = isAuthenticated && !isDemoMode;
 
@@ -120,6 +121,21 @@ export function useRepositories() {
     [isDemoMode, queryClient],
   );
 
+  const updateRepoSettings = useCallback(
+    async (
+      repositoryId: string,
+      settings: { autoPublishPrReviews?: boolean; defaultBranch?: string },
+    ) => {
+      if (isDemoMode) {
+        demoUpdateSettings(repositoryId, settings);
+        return;
+      }
+      await repoService.updateSettings(repositoryId, settings);
+      await queryClient.invalidateQueries({ queryKey: ['repositories'] });
+    },
+    [isDemoMode, demoUpdateSettings, queryClient],
+  );
+
   return {
     repositories,
     isLoading: isDemoMode ? false : reposQuery.isLoading,
@@ -127,6 +143,7 @@ export function useRepositories() {
     triggerIndexing,
     connectRepository,
     disconnectRepository,
+    updateRepoSettings,
   };
 }
 
@@ -344,6 +361,27 @@ export function useRepositorySymbols(
   return {
     symbols: query.data?.symbols ?? [],
     total: query.data?.total ?? 0,
+    isLoading: query.isLoading,
+  };
+}
+
+export function useRepositoryInsights(repositoryId?: string, branch?: string) {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isDemoMode = useAuthStore((s) => s.isDemoMode);
+  const liveEnabled = isAuthenticated && !isDemoMode && Boolean(repositoryId);
+
+  const query = useQuery({
+    queryKey: ['repo-insights', repositoryId, branch ?? 'all', liveEnabled],
+    enabled: liveEnabled,
+    queryFn: () => repoService.getInsights(repositoryId!, branch),
+  });
+
+  if (isDemoMode) {
+    return { insights: DEMO_INSIGHTS, isLoading: false };
+  }
+
+  return {
+    insights: query.data ?? null,
     isLoading: query.isLoading,
   };
 }

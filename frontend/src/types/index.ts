@@ -54,6 +54,7 @@ export interface Repository {
   description: string;
   defaultBranch: string;
   indexedBranches?: string[];
+  autoPublishPrReviews?: boolean;
   language: string | null;
   languages: string[];
   isPrivate: boolean;
@@ -107,6 +108,7 @@ export interface Message {
     tokenCount?: number;
     model?: string;
     latencyMs?: number;
+    agentTrace?: string[];
   };
   createdAt: string;
 }
@@ -222,4 +224,13 @@ export interface CodeSymbol {
   startLine: number;
   endLine: number;
   branch: string;
+}
+
+export interface RepositoryInsights {
+  repositoryId: string;
+  totalFiles: number;
+  totalChunks: number;
+  languages: Array<{ language: string; files: number; chunks: number }>;
+  directories: Array<{ directory: string; files: number; chunks: number }>;
+  symbolBreakdown: Record<string, number>;
 }

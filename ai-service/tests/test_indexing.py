@@ -353,3 +353,15 @@ def test_api_multi_branch_indexing_and_symbol_search():
         params={"user_id": "user-mb-1"},
     )
     assert branches_after.json()["branches"] == ["main"]
+
+    insights_res = client.get(
+        "/api/v1/index/repo-multi-branch/insights",
+        params={"user_id": "user-mb-1"},
+    )
+    assert insights_res.status_code == 200
+    ins = insights_res.json()
+    assert ins["total_files"] == 1
+    assert ins["total_chunks"] == 1
+    assert ins["languages"][0]["language"] == "python"
+    assert ins["directories"][0]["directory"] == "src"
+    assert ins["symbol_breakdown"]["function"] == 1

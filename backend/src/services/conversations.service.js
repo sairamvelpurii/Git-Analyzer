@@ -43,6 +43,10 @@ function serializeMessage(doc, extras = {}) {
       tokenCount: doc.metadata?.tokenCount ?? undefined,
       model: doc.metadata?.model ?? undefined,
       latencyMs: doc.metadata?.latencyMs ?? undefined,
+      agentTrace:
+        doc.metadata?.agentTrace && doc.metadata.agentTrace.length > 0
+          ? doc.metadata.agentTrace
+          : undefined,
       ...extras,
     },
     createdAt: doc.createdAt,
@@ -217,6 +221,7 @@ async function saveAssistantTurn({
   provider,
   model,
   latencyMs,
+  agentTrace = [],
 }) {
   const assistantMessageDoc = await Message.create({
     conversationId: conversation._id,
@@ -226,6 +231,7 @@ async function saveAssistantTurn({
     metadata: {
       model: model || null,
       latencyMs: latencyMs ?? null,
+      agentTrace: Array.isArray(agentTrace) ? agentTrace : [],
     },
   });
 
@@ -288,6 +294,7 @@ export async function askQuestionInConversation(
     provider: aiResult.provider,
     model: aiResult.model || user.preferredLlmModel,
     latencyMs: aiResult.latency_ms,
+    agentTrace: aiResult.agent_trace || [],
   });
 
   return {
@@ -408,6 +415,7 @@ export async function streamQuestionInConversation(
       provider: donePayload?.provider || user.preferredLlmProvider,
       model: donePayload?.model || user.preferredLlmModel,
       latencyMs: donePayload?.latency_ms ?? null,
+      agentTrace: donePayload?.agent_trace || [],
     });
 
     res.write(`event: done\ndata: ${JSON.stringify(saved)}\n\n`);

@@ -141,3 +141,38 @@ export const searchRepositorySymbols = asyncHandler(async (req, res) => {
     message: 'Repository symbols retrieved',
   });
 });
+
+/**
+ * PATCH /api/repositories/:id/settings
+ */
+export const updateRepositorySettings = asyncHandler(async (req, res) => {
+  const repository = await repositoryService.updateRepositorySettings(
+    req.user._id,
+    req.params.id,
+    req.body,
+  );
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: { repository },
+    message: 'Repository settings updated',
+  });
+});
+
+/**
+ * GET /api/repositories/:id/insights?branch=...
+ */
+export const getRepositoryInsights = asyncHandler(async (req, res) => {
+  const { branch } = req.validated?.query || req.query;
+  const insights = await repositoryService.getRepositoryInsights(
+    req.user._id,
+    req.params.id,
+    { branch },
+  );
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: insights,
+    message: 'Repository insights retrieved',
+  });
+});

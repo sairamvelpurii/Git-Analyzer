@@ -18,6 +18,7 @@ class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: int = Field(default=6, ge=1, le=20)
     branch: str | None = Field(default=None)
+    rag_mode: Literal["standard", "agentic"] = Field(default="agentic")
     history: list[ChatHistoryMessage] = Field(default_factory=list)
     llm_provider: Literal["ollama", "groq", "openrouter", "mock"] | None = None
     llm_model: str | None = None
@@ -43,3 +44,4 @@ class QueryResponse(BaseModel):
     provider: str
     model: str
     latency_ms: int = Field(..., ge=0)
+    agent_trace: list[str] = Field(default_factory=list)

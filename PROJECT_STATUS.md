@@ -121,19 +121,28 @@ Status: COMPLETED
 - [x] **Publish AI PR Reviews to GitHub:** Added `createPullRequestReview` (Octokit), `formatReviewMarkdown`, `POST /api/pull-requests/:id/publish` (`Review.publishedToGitHub` + `githubReviewUrl` tracking), and a one-click **Post Review to GitHub** button on `PRAnalysisPage`
 - [x] **Model Context Protocol (MCP) Server (`mcp-server/`):** Implemented standalone Node 20 stdio JSON-RPC 2.0 MCP server exposing `list_repositories`, `search_codebase`, `search_symbols`, and `get_pull_request_reviews` to IDE coding assistants
 
+### ✅ Phase 10 — Agentic RAG, Codebase Insights, Automation & E2E Completion
+Status: COMPLETED
+- [x] **Multi-Step Agentic RAG & Hybrid Symbol Reranking:** Upgraded `rag_pipeline.py` with `planner -> retriever -> symbol_tracer -> verifier -> synthesizer` stages, exact symbol/file identifier extraction (`_extract_code_identifiers`), hybrid score boosting (`hybrid_rerank_hits`), and `agentTrace` persistence in `ChatBubble.tsx`
+- [x] **Codebase Architecture Insights:** Added `GET /api/v1/index/{repository_id}/insights` (Python) and `GET /api/repositories/:id/insights` (Express) computing directory module density, language stats, and AST symbol breakdown rendered in `RepoDetailPage.tsx`
+- [x] **Automation & Offline Reporting:** Added `Repository.autoPublishPrReviews` preference (`PATCH /api/repositories/:id/settings` + auto-publish in `processPrAnalysisJob` + toggle in `RepoDetailPage.tsx`) and one-click `.md` review report export on `PRAnalysisPage.tsx`; updated user LLM defaults so unassigned users inherit `ai-service/.env` provider configuration seamlessly
+- [x] **Full-Stack End-to-End Verification (`e2e/`):** Built `e2e/full-workflow.test.js` spinning up real FastAPI (`uvicorn` + Qdrant) + Express + `MongoMemoryServer` + MCP client and testing registration, multi-branch indexing, symbol search, insights, SSE streaming Agentic RAG, PR review generation, HMAC webhook validation, and MCP tool execution over live HTTP
+
 ## Latest Verified Test Results
 All checks ran cleanly after the final code edits:
 
 - **Frontend (`cd frontend`):**
   - `npm run typecheck`: exited `0` (0 TypeScript errors)
-  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `460 kB`)
-  - `npm test` (`vitest run`): `1 passed (1)` file, **`9 passed (9)`** tests (`src/__tests__/App.test.tsx`)
+  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `461 kB`)
+  - `npm test` (`vitest run`): `1 passed (1)` file, **`10 passed (10)`** tests (`src/__tests__/App.test.tsx`)
 - **Backend (`cd backend && npm test`):**
-  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`27 passed, 27 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
+  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`28 passed, 28 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
 - **AI Service (`cd ai-service && .\.venv\Scripts\python.exe -m pytest -v`):**
-  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`18 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
+  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`19 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
 - **MCP Server (`cd mcp-server && npm test`):**
   - Node test runner: **`3 passed, 3 total`** tests (`tests/server.test.js`)
+- **Full-Stack E2E Workflow (`cd e2e && npm test`):**
+  - Live HTTP integration test (`Express` + `MongoMemoryServer` + `uvicorn FastAPI` + `Qdrant` + `MCP`): **`1 passed, 1 total`** full-journey test (`full-workflow.test.js`)
 - **Live Integration Smoke Check (`127.0.0.1:8000`):**
   - Verified live `fastembed` (`sentence-transformers/all-MiniLM-L6-v2`) chunk indexing into embedded disk Qdrant (`QDRANT_URL=local`), OpenRouter RAG query (`provider: openrouter`, `model: openrouter/free`), and vector cleanup (`deleted: true`).
 
@@ -165,4 +174,5 @@ cd frontend && npm run typecheck && npm run build && npm test
 cd backend && npm test
 cd ai-service && .\.venv\Scripts\python.exe -m pytest -v
 cd mcp-server && npm test
+cd e2e && npm test
 ```

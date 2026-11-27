@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -18,6 +19,64 @@ from app.services.llm_provider import LLMProvider, get_llm_provider
 from app.services.retrieval import QdrantVectorStore, get_vector_store
 
 MAX_CONTEXT_CHARS = 14000  # ~3,500-4,000 tokens conservative budget for local models
+
+_IDENTIFIER_PATTERN = re.compile(
+    r"\b(?:[a-z]+[A-Z][A-Za-z0-9]*|[A-Z][a-zA-Z0-9]{2,}|[a-z]+_[a-z0-9_]+|[A-Za-z0-9_.-]+\.(?:py|ts|tsx|js|jsx|go|java|rs))\b"
+)
+
+
+def _extract_code_identifiers(question: str) -> list[str]:
+    """Extract likely symbol names and file references from a natural-language question."""
+    stop = {"JavaScript", "TypeScript", "Python", "GitHub", "Express", "React", "Qdrant", "MongoDB"}
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in _IDENTIFIER_PATTERN.findall(question):
+        if match in stop or len(match) < 3:
+            continue
+        low = match.lower()
+        if low not in seen:
+            seen.add(low)
+            found.append(match)
+    return found[:6]
+
+
+def hybrid_rerank_hits(
+    question: str,
+    dense_hits: list[dict[str, Any]],
+    symbol_hits: list[dict[str, Any]],
+    top_k: int,
+) -> list[dict[str, Any]]:
+    """Fuse dense cosine matches with exact AST symbol/path traces and apply identifier boost."""
+    identifiers = [ident.lower() for ident in _extract_code_identifiers(question)]
+    by_id: dict[str, dict[str, Any]] = {}
+
+    for hit in [*dense_hits, *symbol_hits]:
+        key = str(
+            hit.get("id")
+            or f"{hit.get('file_path')}:{hit.get('start_line')}:{hit.get('end_line')}"
+        )
+        base_score = float(hit.get("score", 0.0))
+        sym = str(hit.get("symbol_name") or "").lower()
+        fpath = str(hit.get("file_path") or "").lower()
+
+        boost = 0.0
+        for ident in identifiers:
+            if sym and sym == ident:
+                boost = max(boost, 0.25)
+            elif sym and ident in sym:
+                boost = max(boost, 0.14)
+            elif fpath and ident in fpath:
+                boost = max(boost, 0.12)
+
+        final_score = round(min(1.0, base_score + boost), 4)
+        existing = by_id.get(key)
+        if existing is None or final_score > float(existing.get("score", 0.0)):
+            merged = dict(hit)
+            merged["score"] = final_score
+            by_id[key] = merged
+
+    ranked = sorted(by_id.values(), key=lambda h: float(h.get("score", 0.0)), reverse=True)
+    return ranked[: max(top_k, len(ranked))]
 
 
 def _estimate_chars(text: str) -> int:
@@ -132,18 +191,46 @@ class RagPipeline:
             model_override=request.llm_model,
         )
 
-    def retrieve_context(
+    def retrieve_context_with_trace(
         self, request: QueryRequest
-    ) -> tuple[str, list[CitationItem], str]:
-        """Embed user query, retrieve repo+user-scoped Qdrant hits, and assemble prompt."""
+    ) -> tuple[str, list[CitationItem], str, list[str]]:
+        """Execute multi-step retrieval (`planner -> retriever -> symbol_tracer -> verifier`)."""
+        trace: list[str] = ["planner", "retriever"]
+        identifiers = _extract_code_identifiers(request.question)
+
         query_vector = self.embedder.embed_query(request.question)
-        hits = self.store.search(
+        dense_hits = self.store.search(
             repository_id=request.repository_id,
             user_id=request.user_id,
             query_vector=query_vector,
             top_k=request.top_k,
             branch=request.branch,
         )
+
+        hits = dense_hits
+        if request.rag_mode == "agentic":
+            top_score = max((float(h.get("score", 0.0)) for h in dense_hits), default=0.0)
+            needs_symbol_trace = bool(identifiers) or top_score < 0.55 or len(dense_hits) < 2
+            if needs_symbol_trace:
+                trace.append("symbol_tracer")
+                trace_terms = identifiers or [
+                    w for w in re.findall(r"[A-Za-z0-9_]{4,}", request.question)
+                ][:4]
+                symbol_hits = self.store.get_chunks_by_symbol_or_path(
+                    repository_id=request.repository_id,
+                    user_id=request.user_id,
+                    identifiers=trace_terms,
+                    branch=request.branch,
+                    limit=max(4, request.top_k),
+                )
+                hits = hybrid_rerank_hits(
+                    question=request.question,
+                    dense_hits=dense_hits,
+                    symbol_hits=symbol_hits,
+                    top_k=request.top_k,
+                )
+
+        trace.append("verifier")
         context_xml, selected = _format_delimited_context(hits)
         citations = _build_grounded_citations(selected)
         prompt = build_rag_user_prompt(
@@ -152,12 +239,19 @@ class RagPipeline:
             context_xml=context_xml,
             history=request.history,
         )
+        return prompt, citations, context_xml, trace
+
+    def retrieve_context(
+        self, request: QueryRequest
+    ) -> tuple[str, list[CitationItem], str]:
+        """Backwards-compatible context helper returning `(prompt, citations, context_xml)`."""
+        prompt, citations, context_xml, _ = self.retrieve_context_with_trace(request)
         return prompt, citations, context_xml
 
     async def answer(self, request: QueryRequest) -> QueryResponse:
         """Execute full RAG Q&A round-trip and return grounded answer + citations."""
         start = time.perf_counter()
-        prompt, citations, _ = self.retrieve_context(request)
+        prompt, citations, _, trace = self.retrieve_context_with_trace(request)
         llm = self._resolve_llm(request)
 
         if not citations:
@@ -167,6 +261,7 @@ class RagPipeline:
                 "files related to your question."
             )
         else:
+            trace.append("synthesizer")
             answer_text = await llm.generate(prompt=prompt, system_prompt=RAG_SYSTEM_PROMPT)
 
         latency_ms = max(0, int((time.perf_counter() - start) * 1000))
@@ -176,12 +271,13 @@ class RagPipeline:
             provider=llm.provider_name,
             model=llm.model_name,
             latency_ms=latency_ms,
+            agent_trace=trace,
         )
 
     async def stream_answer(self, request: QueryRequest) -> AsyncIterator[dict[str, Any]]:
         """Yield incremental token events followed by a final citations payload."""
         start = time.perf_counter()
-        prompt, citations, _ = self.retrieve_context(request)
+        prompt, citations, _, trace = self.retrieve_context_with_trace(request)
         llm = self._resolve_llm(request)
 
         if not citations:
@@ -196,9 +292,11 @@ class RagPipeline:
                 "provider": llm.provider_name,
                 "model": llm.model_name,
                 "latency_ms": max(0, int((time.perf_counter() - start) * 1000)),
+                "agent_trace": trace,
             }
             return
 
+        trace.append("synthesizer")
         async for token in llm.stream(prompt=prompt, system_prompt=RAG_SYSTEM_PROMPT):
             yield {"event": "token", "text": token}
 
@@ -208,4 +306,5 @@ class RagPipeline:
             "provider": llm.provider_name,
             "model": llm.model_name,
             "latency_ms": max(0, int((time.perf_counter() - start) * 1000)),
+            "agent_trace": trace,
         }
