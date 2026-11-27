@@ -143,4 +143,64 @@ describe('Phase 3 Crypto, File Filters, & Repository Isolation', () => {
       .set('Authorization', `Bearer ${regB.body.data.token}`);
     expect(delByB.status).toBe(404);
   });
+
+  it('connects any public GitHub repository by URL without GitHub App installation and blocks unauthenticated private repos', async () => {
+    const reg = await request(app).post('/api/auth/register').send({
+      name: 'Public Explorer',
+      email: 'pub@example.com',
+      password: 'Password123',
+    });
+    const user = await User.findById(reg.body.data.user.id);
+
+    const { parseRepoInput } = await import('../src/services/github.service.js');
+    expect(parseRepoInput('https://github.com/sairamvelpurii/Git-repo-intelligence')).toEqual({
+      owner: 'sairamvelpurii',
+      repo: 'Git-repo-intelligence',
+      fullName: 'sairamvelpurii/Git-repo-intelligence',
+    });
+
+    const connected = await repositoryService.connectRepository(
+      user,
+      { repoUrl: 'https://github.com/sairamvelpurii/Git-repo-intelligence' },
+      {
+        parseRepoInput,
+        getRepositoryDetails: async (instId, owner, repo) => {
+          expect(instId).toBeNull();
+          return {
+            githubId: 777009,
+            fullName: `${owner}/${repo}`,
+            name: repo,
+            owner,
+            description: 'Public code intelligence platform',
+            defaultBranch: 'main',
+            language: 'TypeScript',
+            languages: ['TypeScript', 'Python', 'JavaScript'],
+            isPrivate: false,
+            headCommitSha: 'b'.repeat(40),
+          };
+        },
+      },
+    );
+
+    expect(connected.fullName).toBe('sairamvelpurii/Git-repo-intelligence');
+    expect(connected.installationId).toBeNull();
+
+    await expect(
+      repositoryService.connectRepository(
+        user,
+        { repoUrl: 'https://github.com/acme/secret-repo' },
+        {
+          parseRepoInput,
+          getRepositoryDetails: async () => ({
+            githubId: 777010,
+            fullName: 'acme/secret-repo',
+            name: 'secret-repo',
+            owner: 'acme',
+            defaultBranch: 'main',
+            isPrivate: true,
+          }),
+        },
+      ),
+    ).rejects.toThrow(/private/i);
+  });
 });

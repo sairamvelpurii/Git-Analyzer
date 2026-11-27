@@ -23,8 +23,9 @@ export const repoService = {
   },
 
   async connectRepository(payload: {
-    githubId: number;
-    fullName: string;
+    githubId?: number;
+    repoUrl?: string;
+    fullName?: string;
     defaultBranch?: string;
   }) {
     const res = await apiRequest<{ repository: Repository }>('/repositories', {

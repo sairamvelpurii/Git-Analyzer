@@ -30,6 +30,7 @@ export function useRepositories() {
   const demoRepos = useWorkspaceStore((s) => s.repositories);
   const demoAvailable = useWorkspaceStore((s) => s.availableGithubRepos);
   const demoConnect = useWorkspaceStore((s) => s.connectRepository);
+  const demoConnectPublic = useWorkspaceStore((s) => s.connectPublicRepository);
   const demoTriggerIndex = useWorkspaceStore((s) => s.triggerIndexing);
   const demoUpdateSettings = useWorkspaceStore((s) => s.updateDemoRepoSettings);
 
@@ -84,6 +85,22 @@ export function useRepositories() {
       return connected;
     },
     [isDemoMode, demoConnect, githubReposQuery.data, queryClient],
+  );
+
+  const connectByUrl = useCallback(
+    async (repoUrl: string) => {
+      if (isDemoMode) {
+        return demoConnectPublic(repoUrl);
+      }
+      const connected = await repoService.connectRepository({ repoUrl });
+      await repoService.triggerIndexing(connected.id, false).catch(() => null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['repositories'] }),
+        queryClient.invalidateQueries({ queryKey: ['indexing-jobs'] }),
+      ]);
+      return connected;
+    },
+    [isDemoMode, demoConnectPublic, queryClient],
   );
 
   const triggerIndexing = useCallback(
@@ -142,6 +159,7 @@ export function useRepositories() {
     availableGithubRepos,
     triggerIndexing,
     connectRepository,
+    connectByUrl,
     disconnectRepository,
     updateRepoSettings,
   };

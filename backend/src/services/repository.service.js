@@ -73,48 +73,76 @@ export async function listRepositories(
 }
 
 /**
- * Connects a GitHub repository after verifying installation access and saving metadata.
+ * Connects a GitHub repository either via the user's GitHub App installation (`githubId` provided)
+ * OR directly by public GitHub URL / `owner/repo` slug (`installationId = null`).
  */
 export async function connectRepository(
   user,
-  { githubId, fullName, defaultBranch },
+  { githubId, fullName, repoUrl, defaultBranch },
   ghClient = githubService,
 ) {
-  if (!user.installationId) {
+  let targetOwner;
+  let targetRepo;
+  let installationId = null;
+
+  if (githubId && user.installationId) {
+    const accessibleRepos = await ghClient.listInstallationRepositories(user.installationId);
+    const matched = accessibleRepos.find(
+      (r) =>
+        r.githubId === githubId ||
+        (fullName && r.fullName.toLowerCase() === fullName.toLowerCase()),
+    );
+
+    if (!matched) {
+      throw new ApiError(
+        403,
+        ERROR_CODES.FORBIDDEN,
+        'Your GitHub App installation does not grant access to this repository.',
+      );
+    }
+    targetOwner = matched.owner;
+    targetRepo = matched.name;
+    installationId = user.installationId;
+  } else if (githubId && !user.installationId) {
     throw new ApiError(
       400,
       ERROR_CODES.GITHUB_NOT_CONNECTED,
-      'Please install and connect the GitHub App before adding repositories.',
+      'Please install and connect the GitHub App before adding private repositories, or paste a public repository URL.',
     );
+  } else {
+    const parsed = (ghClient.parseRepoInput || githubService.parseRepoInput)(
+      repoUrl || fullName,
+    );
+    targetOwner = parsed.owner;
+    targetRepo = parsed.repo;
+    installationId = user.installationId || null;
   }
 
-  const accessibleRepos = await ghClient.listInstallationRepositories(user.installationId);
-  const matched = accessibleRepos.find(
-    (r) => r.githubId === githubId || r.fullName.toLowerCase() === fullName.toLowerCase(),
+  const details = await ghClient.getRepositoryDetails(
+    installationId,
+    targetOwner,
+    targetRepo,
   );
 
-  if (!matched) {
+  if (details.isPrivate && !installationId) {
     throw new ApiError(
       403,
       ERROR_CODES.FORBIDDEN,
-      'Your GitHub App installation does not grant access to this repository.',
+      `Repository "${details.fullName}" is private. Connect the GitHub App in Settings to access private repositories.`,
     );
   }
 
-  const existing = await Repository.findOne({ userId: user._id, githubId: matched.githubId });
+  const existing = await Repository.findOne({
+    userId: user._id,
+    githubId: details.githubId,
+  });
   if (existing) {
     throw new ApiError(
       409,
       ERROR_CODES.CONFLICT,
-      `Repository ${matched.fullName} is already connected.`,
+      `Repository ${details.fullName} is already connected.`,
     );
   }
-
-  const details = await ghClient.getRepositoryDetails(
-    user.installationId,
-    matched.owner,
-    matched.name,
-  );
 
   const created = await Repository.create({
     userId: user._id,
@@ -127,7 +155,7 @@ export async function connectRepository(
     language: details.language,
     languages: details.languages,
     isPrivate: details.isPrivate,
-    installationId: user.installationId,
+    installationId,
     indexingStatus: 'pending',
     lastIndexedCommit: details.headCommitSha,
   });

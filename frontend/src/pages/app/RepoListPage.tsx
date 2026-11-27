@@ -16,6 +16,7 @@ export const RepoListPage: React.FC = () => {
     repositories,
     availableGithubRepos,
     connectRepository,
+    connectByUrl,
     triggerIndexing,
   } = useRepositories();
   const { data: indexingJobs = [] } = useIndexingJobs();
@@ -91,6 +92,17 @@ export const RepoListPage: React.FC = () => {
         variant: 'error',
         title: 'Could not connect repository',
         description: err instanceof Error ? err.message : 'Unexpected error',
+      });
+    }
+  };
+
+  const handleConnectByUrl = async (repoUrl: string): Promise<void> => {
+    const connected = await connectByUrl(repoUrl);
+    if (connected) {
+      addToast({
+        variant: 'success',
+        title: `Connected ${connected.fullName}`,
+        description: 'Downloading repository source files and indexing chunks...',
       });
     }
   };
@@ -209,6 +221,7 @@ export const RepoListPage: React.FC = () => {
         onClose={() => setIsModalOpen(false)}
         availableRepos={availableGithubRepos}
         onConnect={handleConnect}
+        onConnectByUrl={handleConnectByUrl}
         installationId={user?.installationId}
         onInstallGitHubApp={() => void handleInstallGitHubApp()}
       />

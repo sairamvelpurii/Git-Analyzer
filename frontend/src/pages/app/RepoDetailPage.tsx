@@ -211,8 +211,12 @@ export const RepoDetailPage: React.FC = () => {
               </dd>
             </div>
             <div className="py-2.5 flex justify-between gap-4">
-              <dt className="text-quiet">Installation ID</dt>
-              <dd className="font-mono text-ink">#{repository.installationId}</dd>
+              <dt className="text-quiet">Connection Source</dt>
+              <dd className="font-mono text-ink">
+                {repository.installationId
+                  ? `GitHub App #${repository.installationId}`
+                  : 'Public GitHub URL'}
+              </dd>
             </div>
             <div className="py-3 flex items-center justify-between gap-4">
               <div>

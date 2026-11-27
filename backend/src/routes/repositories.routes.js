@@ -28,14 +28,16 @@ const listQuerySchema = {
 };
 
 const connectRepoSchema = {
-  body: z.object({
-    githubId: z.number().int().positive(),
-    fullName: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'fullName must be owner/repo'),
-    defaultBranch: z.string().trim().min(1).max(100).optional(),
-  }),
+  body: z
+    .object({
+      githubId: z.number().int().positive().optional(),
+      repoUrl: z.string().trim().min(3).max(300).optional(),
+      fullName: z.string().trim().min(3).max(200).optional(),
+      defaultBranch: z.string().trim().min(1).max(100).optional(),
+    })
+    .refine((data) => Boolean(data.repoUrl || data.fullName), {
+      message: 'Provide either repoUrl (https://github.com/owner/repo) or fullName (owner/repo)',
+    }),
 };
 
 const filesQuerySchema = {

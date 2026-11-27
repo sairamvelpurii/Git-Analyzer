@@ -69,8 +69,7 @@ const repositorySchema = new mongoose.Schema(
     },
     installationId: {
       type: Number,
-      required: true,
-      min: 1,
+      default: null,
     },
     indexingStatus: {
       type: String,

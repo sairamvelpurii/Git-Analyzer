@@ -224,7 +224,7 @@ export async function getPullRequestDetail(
   ]);
 
   let files;
-  if (repo && ghClient?.isGitHubAppConfigured?.() !== false) {
+  if (repo && (!repo.installationId || ghClient?.isGitHubAppConfigured?.() !== false)) {
     try {
       const ghDetail = await ghClient.getPullRequestDetailsAndFiles(
         repo.installationId,
@@ -283,6 +283,13 @@ export async function triggerPullRequestAnalysis(
   const repo = await Repository.findOne({ _id: prDoc.repositoryId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+  if (!repo.installationId) {
+    throw new ApiError(
+      400,
+      ERROR_CODES.GITHUB_NOT_CONNECTED,
+      'Posting comments onto GitHub PRs requires a connected GitHub App installation. You can still export reviews as Markdown.',
+    );
   }
 
   prDoc.analysisStatus = 'analyzing';
@@ -512,6 +519,13 @@ export async function publishReviewToGitHub(
   const repo = await Repository.findOne({ _id: prDoc.repositoryId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+  if (!repo.installationId) {
+    throw new ApiError(
+      400,
+      ERROR_CODES.GITHUB_NOT_CONNECTED,
+      'Posting comments onto GitHub PRs requires a connected GitHub App installation. You can still export reviews as Markdown.',
+    );
   }
 
   const reviewQuery = reviewId

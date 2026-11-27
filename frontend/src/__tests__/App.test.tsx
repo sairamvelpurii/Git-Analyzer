@@ -116,4 +116,20 @@ describe('Git-Analyzer Frontend Phase 1 Smoke & Flow Tests', () => {
     fireEvent.click(toggleBtn);
     expect(await screen.findByRole('button', { name: /enabled/i })).toBeInTheDocument();
   });
+
+  it('allows pasting any public GitHub URL in Connect Repository modal', async () => {
+    useAuthStore.getState().demoLogin('maya.lin@example.edu', 'Maya Lin');
+    renderAtRoute('/app/repos');
+
+    fireEvent.click(screen.getByRole('button', { name: /connect repository/i }));
+    const urlInput = screen.getByLabelText(/public github repository url/i);
+    fireEvent.change(urlInput, {
+      target: { value: 'https://github.com/sairamvelpurii/Git-repo-intelligence' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /connect & scan/i }));
+
+    expect(
+      await screen.findByRole('link', { name: /sairamvelpurii\/Git-repo-intelligence/i }),
+    ).toBeInTheDocument();
+  });
 });

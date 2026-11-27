@@ -133,10 +133,10 @@ All checks ran cleanly after the final code edits:
 
 - **Frontend (`cd frontend`):**
   - `npm run typecheck`: exited `0` (0 TypeScript errors)
-  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `461 kB`)
-  - `npm test` (`vitest run`): `1 passed (1)` file, **`10 passed (10)`** tests (`src/__tests__/App.test.tsx`)
+  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `464 kB`)
+  - `npm test` (`vitest run`): `1 passed (1)` file, **`11 passed (11)`** tests (`src/__tests__/App.test.tsx`)
 - **Backend (`cd backend && npm test`):**
-  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`28 passed, 28 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
+  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`29 passed, 29 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
 - **AI Service (`cd ai-service && .\.venv\Scripts\python.exe -m pytest -v`):**
   - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`19 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
 - **MCP Server (`cd mcp-server && npm test`):**

@@ -35,6 +35,7 @@ interface WorkspaceState {
   availableGithubRepos: typeof DEMO_AVAILABLE_GITHUB_REPOS;
 
   connectRepository: (githubId: number) => Repository | null;
+  connectPublicRepository: (repoUrl: string) => Repository;
   triggerIndexing: (repositoryId: string, branch?: string) => void;
   createConversation: (repositoryId: string, title?: string) => Conversation;
   sendDemoQuestion: (conversationId: string, question: string) => void;
@@ -90,6 +91,39 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }));
 
     // Simulate async BullMQ indexing progression in Phase 1 preview
+    get().triggerIndexing(newRepo.id);
+    return newRepo;
+  },
+
+  connectPublicRepository: (repoUrl) => {
+    const cleaned = repoUrl.trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+    const [owner = 'github-user', name = 'repository'] = cleaned.split('/');
+    const fullName = `${owner}/${name}`;
+    const newRepo: Repository = {
+      id: `repo-pub-${Date.now()}`,
+      githubId: Math.floor(100000 + Math.random() * 899999),
+      fullName,
+      name,
+      owner,
+      description: 'Public GitHub repository connected by URL.',
+      defaultBranch: 'main',
+      indexedBranches: ['main'],
+      language: 'TypeScript',
+      languages: ['TypeScript'],
+      isPrivate: false,
+      installationId: null,
+      indexingStatus: 'queued',
+      lastIndexedAt: null,
+      lastIndexedCommit: null,
+      totalFiles: 0,
+      totalChunks: 0,
+      pullRequestCount: 0,
+      conversationCount: 0,
+      connectedAt: new Date().toISOString(),
+    };
+    set((state) => ({
+      repositories: [newRepo, ...state.repositories],
+    }));
     get().triggerIndexing(newRepo.id);
     return newRepo;
   },

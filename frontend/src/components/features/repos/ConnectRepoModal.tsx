@@ -1,6 +1,6 @@
-import React from 'react';
-import { GitBranch, Lock, Globe, Plus, ExternalLink } from 'lucide-react';
-import { Badge, Button, Modal } from '@/components/ui';
+import React, { useState } from 'react';
+import { GitBranch, Lock, Globe, Plus, ExternalLink, Link as LinkIcon } from 'lucide-react';
+import { Badge, Button, Input, Modal } from '@/components/ui';
 
 export interface AvailableRepoItem {
   githubId: number;
@@ -18,6 +18,7 @@ export interface ConnectRepoModalProps {
   onClose: () => void;
   availableRepos: AvailableRepoItem[];
   onConnect: (githubId: number) => void | Promise<void>;
+  onConnectByUrl?: (repoUrl: string) => void | Promise<void>;
   installationId?: number | null;
   onInstallGitHubApp?: () => void;
 }
@@ -27,9 +28,35 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   onClose,
   availableRepos,
   onConnect,
+  onConnectByUrl,
   installationId,
   onInstallGitHubApp,
 }) => {
+  const [repoUrlInput, setRepoUrlInput] = useState('');
+  const [isConnectingUrl, setIsConnectingUrl] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
+
+  const handlePublicSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    const trimmed = repoUrlInput.trim();
+    if (!trimmed) {
+      setUrlError('Paste a public GitHub URL (e.g. https://github.com/owner/repo) or owner/repo.');
+      return;
+    }
+    if (!onConnectByUrl) return;
+    setUrlError(null);
+    setIsConnectingUrl(true);
+    try {
+      await onConnectByUrl(trimmed);
+      setRepoUrlInput('');
+      onClose();
+    } catch (err) {
+      setUrlError(err instanceof Error ? err.message : 'Could not connect repository.');
+    } finally {
+      setIsConnectingUrl(false);
+    }
+  };
+
   return (
     <Modal
       isOpen={isOpen}
@@ -37,8 +64,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
       title="Connect GitHub Repository"
       description={
         installationId
-          ? `Repositories shared with your GitHub App installation (#${installationId}).`
-          : 'Connect your GitHub App so you can pick repositories to analyze.'
+          ? `Paste any public GitHub URL or choose from your GitHub App (#${installationId}).`
+          : 'Paste any public GitHub repository URL to index its code and start asking questions right away.'
       }
       maxWidthClass="max-w-xl"
       footer={
@@ -50,7 +77,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               leftIcon={<ExternalLink className="h-3.5 w-3.5" />}
               onClick={onInstallGitHubApp}
             >
-              Manage Access on GitHub
+              Private Repos (GitHub App)
             </Button>
           ) : (
             <span />
@@ -61,17 +88,59 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         </div>
       }
     >
-      {availableRepos.length === 0 ? (
-        <div className="py-8 text-center space-y-2">
-          <p className="text-sm font-medium text-ink">
-            No additional repositories available right now.
-          </p>
-          <p className="text-xs text-quiet">
-            Click &ldquo;Manage Access on GitHub&rdquo; to grant permission to more repositories.
-          </p>
-        </div>
-      ) : (
-        <div className="divide-y divide-[var(--ga-hairline)] border border-[var(--ga-hairline)] rounded-[2px]">
+      <div className="space-y-5">
+        {onConnectByUrl && (
+          <form
+            onSubmit={(e) => void handlePublicSubmit(e)}
+            className="p-4 bg-paper border border-[var(--ga-border)] rounded-[2px] space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <LinkIcon className="h-4 w-4 text-primary-700" />
+              <h3 className="text-sm font-semibold text-ink">
+                Paste Any Public GitHub Repository Link
+              </h3>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex-1">
+                <Input
+                  placeholder="https://github.com/owner/repo or owner/repo"
+                  value={repoUrlInput}
+                  onChange={(e) => setRepoUrlInput(e.target.value)}
+                  aria-label="Public GitHub repository URL"
+                />
+              </div>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                isLoading={isConnectingUrl}
+                leftIcon={<Plus className="h-3.5 w-3.5" />}
+              >
+                Connect &amp; Scan
+              </Button>
+            </div>
+            {urlError && (
+              <p role="alert" className="text-xs text-danger-700 font-medium">
+                {urlError}
+              </p>
+            )}
+            <p className="text-[11px] text-quiet">
+              Works instantly for any public GitHub repo with no GitHub App setup needed.
+            </p>
+          </form>
+        )}
+
+        {availableRepos.length === 0 ? (
+          <div className="py-5 text-center space-y-1.5 border-t border-[var(--ga-hairline)]">
+            <p className="text-xs font-medium text-ink">
+              Want to scan private repositories?
+            </p>
+            <p className="text-xs text-quiet">
+              Use &ldquo;Private Repos (GitHub App)&rdquo; below to grant access to private org or personal repos.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--ga-hairline)] border border-[var(--ga-hairline)] rounded-[2px]">
           {availableRepos.map((repo) => (
             <div
               key={repo.githubId}
@@ -111,8 +180,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               </Button>
             </div>
           ))}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </Modal>
   );
 };

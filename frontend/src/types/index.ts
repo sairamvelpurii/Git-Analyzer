@@ -58,7 +58,7 @@ export interface Repository {
   language: string | null;
   languages: string[];
   isPrivate: boolean;
-  installationId: number;
+  installationId: number | null;
   indexingStatus: IndexingStatus;
   lastIndexedAt: string | null;
   lastIndexedCommit: string | null;

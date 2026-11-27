@@ -184,11 +184,50 @@ export async function exchangeOAuthCode(code) {
 }
 
 /**
+ * Parses a GitHub repository input (`https://github.com/owner/repo` or `owner/repo`)
+ * into normalized `{ owner, repo, fullName }`.
+ */
+export function parseRepoInput(input) {
+  const trimmed = String(input || '').trim().replace(/\/+$/, '');
+  const urlMatch = trimmed.match(
+    /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/.*)?$/i,
+  );
+  if (urlMatch) {
+    const [, owner, repo] = urlMatch;
+    return { owner, repo, fullName: `${owner}/${repo}` };
+  }
+
+  const slugMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (slugMatch) {
+    const [, owner, repo] = slugMatch;
+    return { owner, repo, fullName: `${owner}/${repo}` };
+  }
+
+  throw new ApiError(
+    400,
+    ERROR_CODES.VALIDATION_ERROR,
+    'Please enter a valid GitHub repository URL (e.g. https://github.com/owner/repo) or owner/repo.',
+  );
+}
+
+/**
  * Obtains an installation-scoped Octokit instance (minting 1-hour installation tokens).
  */
 export async function getInstallationOctokit(installationId) {
   const app = getGitHubApp();
   return app.getInstallationOctokit(Number(installationId));
+}
+
+/**
+ * Resolves either an installation-authenticated Octokit client (for private repos & writes)
+ * or an unauthenticated/public Octokit client (for public repositories connected by URL).
+ */
+async function getOctokitForRepo(installationId) {
+  if (installationId) {
+    return getInstallationOctokit(installationId);
+  }
+  const publicToken = process.env.GITHUB_PUBLIC_TOKEN || '';
+  return new Octokit(publicToken ? { auth: publicToken } : {});
 }
 
 /**
@@ -220,8 +259,24 @@ export async function listInstallationRepositories(installationId) {
  * Fetches authoritative repository metadata and latest commit SHA on `branch`.
  */
 export async function getRepositoryDetails(installationId, owner, repo, targetBranch = null) {
-  const octokit = await getInstallationOctokit(installationId);
-  const { data } = await octokit.rest.repos.get({ owner, repo });
+  const octokit = await getOctokitForRepo(installationId);
+  let data;
+  try {
+    ({ data } = await octokit.rest.repos.get({ owner, repo }));
+  } catch (err) {
+    if (err.status === 404) {
+      throw new ApiError(
+        404,
+        ERROR_CODES.NOT_FOUND,
+        `GitHub repository "${owner}/${repo}" was not found or is private. Connect the GitHub App for private repositories.`,
+      );
+    }
+    throw new ApiError(
+      502,
+      ERROR_CODES.GITHUB_API_ERROR,
+      err.message || `Failed to load repository metadata for ${owner}/${repo}`,
+    );
+  }
   const branch = targetBranch || data.default_branch;
 
   let headCommitSha = null;
@@ -236,7 +291,12 @@ export async function getRepositoryDetails(installationId, owner, repo, targetBr
     headCommitSha = null;
   }
 
-  const { data: langMap } = await octokit.rest.repos.listLanguages({ owner, repo });
+  let langMap = {};
+  try {
+    ({ data: langMap } = await octokit.rest.repos.listLanguages({ owner, repo }));
+  } catch {
+    langMap = {};
+  }
 
   return {
     githubId: data.id,
@@ -256,7 +316,7 @@ export async function getRepositoryDetails(installationId, owner, repo, targetBr
  * Lists Git branches available in a connected GitHub repository.
  */
 export async function listBranches(installationId, owner, repo) {
-  const octokit = await getInstallationOctokit(installationId);
+  const octokit = await getOctokitForRepo(installationId);
   const { data } = await octokit.rest.repos.listBranches({
     owner,
     repo,
@@ -275,7 +335,7 @@ export async function listBranches(installationId, owner, repo) {
  * - flat `indexableFiles` list for RAG indexing
  */
 export async function getRepositoryTree(installationId, owner, repo, branch) {
-  const octokit = await getInstallationOctokit(installationId);
+  const octokit = await getOctokitForRepo(installationId);
   const { data } = await octokit.rest.git.getTree({
     owner,
     repo,
@@ -307,7 +367,29 @@ export async function getFileContent(installationId, owner, repo, filePath, bran
     throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid file path');
   }
 
-  const octokit = await getInstallationOctokit(installationId);
+  // Fast unauthenticated download path for public repos without consuming REST API rate quota
+  if (!installationId && !process.env.GITHUB_PUBLIC_TOKEN) {
+    try {
+      const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${encodedPath}`;
+      const rawRes = await axios.get(rawUrl, {
+        responseType: 'text',
+        transformResponse: [(v) => v],
+        timeout: 15000,
+      });
+      const content = typeof rawRes.data === 'string' ? rawRes.data : String(rawRes.data ?? '');
+      return {
+        path: filePath,
+        sha: null,
+        size: Buffer.byteLength(content, 'utf8'),
+        content,
+      };
+    } catch {
+      // Fallback transparently to Octokit REST API below
+    }
+  }
+
+  const octokit = await getOctokitForRepo(installationId);
   const { data } = await octokit.rest.repos.getContent({
     owner,
     repo,
@@ -333,7 +415,7 @@ export async function getFileContent(installationId, owner, repo, filePath, bran
  * Lists pull requests from GitHub for a connected repository.
  */
 export async function listPullRequests(installationId, owner, repo, state = 'all') {
-  const octokit = await getInstallationOctokit(installationId);
+  const octokit = await getOctokitForRepo(installationId);
   const { data } = await octokit.rest.pulls.list({
     owner,
     repo,
@@ -365,7 +447,7 @@ export async function getPullRequestDetailsAndFiles(
   repo,
   pullNumber,
 ) {
-  const octokit = await getInstallationOctokit(installationId);
+  const octokit = await getOctokitForRepo(installationId);
 
   const [{ data: pr }, files] = await Promise.all([
     octokit.rest.pulls.get({ owner, repo, pull_number: Number(pullNumber) }),
