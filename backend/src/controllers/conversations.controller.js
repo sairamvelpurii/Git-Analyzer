@@ -83,6 +83,18 @@ export const postMessage = asyncHandler(async (req, res) => {
 });
 
 /**
+ * POST /api/conversations/:id/messages/stream
+ */
+export const streamMessage = asyncHandler(async (req, res) => {
+  await conversationsService.streamQuestionInConversation(
+    req.user,
+    req.params.id,
+    req.body,
+    res,
+  );
+});
+
+/**
  * POST /api/ai/chat
  */
 export const quickAiChat = asyncHandler(async (req, res) => {

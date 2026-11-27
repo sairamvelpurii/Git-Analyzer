@@ -156,17 +156,18 @@ export async function deleteConversation(userId, conversationId) {
   return { deletedConversationId: conversation._id.toString() };
 }
 
-/**
- * Persists a user question, queries Python RAG pipeline with recent history,
- * saves the grounded assistant answer, and returns both message documents.
- */
-export async function askQuestionInConversation(
-  user,
-  conversationId,
-  { content, topK = 6 },
-  { aiClient = aiService } = {},
-) {
-  const userId = user._id;
+function mapAiCitations(rawCitations) {
+  return (rawCitations || []).map((c) => ({
+    filePath: c.file_path ?? c.filePath,
+    symbolName: c.symbol_name ?? c.symbolName ?? null,
+    startLine: Math.max(1, Number(c.start_line ?? c.startLine ?? 1)),
+    endLine: Math.max(1, Number(c.end_line ?? c.endLine ?? 1)),
+    score: c.score ?? null,
+    snippet: c.snippet || '(empty snippet)',
+  }));
+}
+
+async function prepareConversationTurn(userId, conversationId, content) {
   const conversation = await Conversation.findOne({ _id: conversationId, userId });
   if (!conversation) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
@@ -203,40 +204,34 @@ export async function askQuestionInConversation(
     citations: [],
   });
 
-  const aiResult = await aiClient.queryCodebase({
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    repositoryName: repo.fullName,
-    question: content,
-    topK,
-    history,
-    llmProvider: user.preferredLlmProvider,
-    llmModel: user.preferredLlmModel,
-  });
+  return { conversation, repo, history, userMessageDoc };
+}
 
-  const mappedCitations = (aiResult.citations || []).map((c) => ({
-    filePath: c.file_path ?? c.filePath,
-    symbolName: c.symbol_name ?? c.symbolName ?? null,
-    startLine: Math.max(1, Number(c.start_line ?? c.startLine ?? 1)),
-    endLine: Math.max(1, Number(c.end_line ?? c.endLine ?? 1)),
-    score: c.score ?? null,
-    snippet: c.snippet || '(empty snippet)',
-  }));
-
+async function saveAssistantTurn({
+  userId,
+  conversation,
+  repo,
+  questionContent,
+  answerText,
+  citations,
+  provider,
+  model,
+  latencyMs,
+}) {
   const assistantMessageDoc = await Message.create({
     conversationId: conversation._id,
     role: 'assistant',
-    content: aiResult.answer,
-    citations: mappedCitations,
+    content: answerText,
+    citations: mapAiCitations(citations),
     metadata: {
-      model: aiResult.model || user.preferredLlmModel || null,
-      latencyMs: aiResult.latency_ms ?? null,
+      model: model || null,
+      latencyMs: latencyMs ?? null,
     },
   });
 
   const nextTitle =
     conversation.title === 'New Codebase Chat' || conversation.title === 'New Conversation'
-      ? deriveConversationTitle(content)
+      ? deriveConversationTitle(questionContent)
       : conversation.title;
 
   const updatedConversation = await Conversation.findOneAndUpdate(
@@ -250,11 +245,177 @@ export async function askQuestionInConversation(
 
   return {
     conversation: serializeConversation(updatedConversation, repo.fullName),
-    userMessage: serializeMessage(userMessageDoc),
-    assistantMessage: serializeMessage(assistantMessageDoc, {
-      provider: aiResult.provider,
-    }),
+    assistantMessage: serializeMessage(assistantMessageDoc, { provider }),
   };
+}
+
+/**
+ * Persists a user question, queries Python RAG pipeline with recent history,
+ * saves the grounded assistant answer, and returns both message documents.
+ */
+export async function askQuestionInConversation(
+  user,
+  conversationId,
+  { content, topK = 6 },
+  { aiClient = aiService } = {},
+) {
+  const userId = user._id;
+  const { conversation, repo, history, userMessageDoc } = await prepareConversationTurn(
+    userId,
+    conversationId,
+    content,
+  );
+
+  const aiResult = await aiClient.queryCodebase({
+    repositoryId: repo._id.toString(),
+    userId: userId.toString(),
+    repositoryName: repo.fullName,
+    question: content,
+    topK,
+    history,
+    llmProvider: user.preferredLlmProvider,
+    llmModel: user.preferredLlmModel,
+  });
+
+  const saved = await saveAssistantTurn({
+    userId,
+    conversation,
+    repo,
+    questionContent: content,
+    answerText: aiResult.answer,
+    citations: aiResult.citations,
+    provider: aiResult.provider,
+    model: aiResult.model || user.preferredLlmModel,
+    latencyMs: aiResult.latency_ms,
+  });
+
+  return {
+    conversation: saved.conversation,
+    userMessage: serializeMessage(userMessageDoc),
+    assistantMessage: saved.assistantMessage,
+  };
+}
+
+/**
+ * Streams token-by-token RAG output over SSE (`text/event-stream`) from FastAPI
+ * and persists the completed assistant reply + citations into MongoDB on completion.
+ */
+export async function streamQuestionInConversation(
+  user,
+  conversationId,
+  { content, topK = 6 },
+  res,
+  { aiClient = aiService } = {},
+) {
+  const userId = user._id;
+  const { conversation, repo, history, userMessageDoc } = await prepareConversationTurn(
+    userId,
+    conversationId,
+    content,
+  );
+
+  const aiStream = await aiClient.openRagStream({
+    repositoryId: repo._id.toString(),
+    userId: userId.toString(),
+    repositoryName: repo.fullName,
+    question: content,
+    topK,
+    history,
+    llmProvider: user.preferredLlmProvider,
+    llmModel: user.preferredLlmModel,
+  });
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  res.write(
+    `event: meta\ndata: ${JSON.stringify({
+      userMessage: serializeMessage(userMessageDoc),
+    })}\n\n`,
+  );
+
+  let buffer = '';
+  let currentEvent = 'token';
+  let fullAnswer = '';
+  let donePayload = null;
+  let errorDetail = null;
+
+  const processFrame = (frameText) => {
+    const lines = frameText.split(/\r?\n/);
+    let eventType = currentEvent;
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(dataLines.join('\n'));
+    } catch {
+      return;
+    }
+
+    if (eventType === 'token' && parsed.text) {
+      fullAnswer += parsed.text;
+      res.write(`event: token\ndata: ${JSON.stringify({ text: parsed.text })}\n\n`);
+    } else if (eventType === 'done') {
+      donePayload = parsed;
+    } else if (eventType === 'error') {
+      errorDetail = parsed.detail || 'AI stream error';
+    }
+  };
+
+  try {
+    for await (const rawChunk of aiStream) {
+      buffer += rawChunk.toString('utf8');
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        if (part.trim()) processFrame(part);
+      }
+    }
+    if (buffer.trim()) {
+      processFrame(buffer);
+    }
+
+    if (errorDetail) {
+      res.write(`event: error\ndata: ${JSON.stringify({ detail: errorDetail })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const answerText =
+      fullAnswer.trim() ||
+      "I don't have enough context from the indexed repository files to answer that completely.";
+    const saved = await saveAssistantTurn({
+      userId,
+      conversation,
+      repo,
+      questionContent: content,
+      answerText,
+      citations: donePayload?.citations || [],
+      provider: donePayload?.provider || user.preferredLlmProvider,
+      model: donePayload?.model || user.preferredLlmModel,
+      latencyMs: donePayload?.latency_ms ?? null,
+    });
+
+    res.write(`event: done\ndata: ${JSON.stringify(saved)}\n\n`);
+    res.end();
+  } catch (err) {
+    res.write(
+      `event: error\ndata: ${JSON.stringify({ detail: err.message || 'Stream interrupted' })}\n\n`,
+    );
+    res.end();
+  }
 }
 
 /**

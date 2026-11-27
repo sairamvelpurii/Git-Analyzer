@@ -162,3 +162,17 @@ async def test_rag_pipeline_returns_grounded_citations_and_handles_empty_context
     )
     assert other_user_res.status_code == 200
     assert other_user_res.json()["citations"] == []
+
+    stream_res = client.post(
+        "/api/v1/query/stream",
+        json={
+            "repository_id": "repo-rag-1",
+            "user_id": "user-rag-1",
+            "repository_name": "acme/web",
+            "question": "How does requireAuth extract the token?",
+        },
+    )
+    assert stream_res.status_code == 200
+    assert "event: token" in stream_res.text
+    assert "event: done" in stream_res.text
+    assert "backend/middleware/auth.js" in stream_res.text

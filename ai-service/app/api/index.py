@@ -5,10 +5,16 @@ from __future__ import annotations
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.security import verify_internal_secret
 from app.models.chunk import CodeChunk
-from app.models.index import IndexRequest, IndexResponse
+from app.models.index import (
+    IncrementalIndexRequest,
+    IncrementalIndexResponse,
+    IndexFileItem,
+    IndexRequest,
+    IndexResponse,
+)
 from app.services.chunker import chunk_file
 from app.services.embeddings import get_embedding_provider
 from app.services.retrieval import get_vector_store
@@ -33,21 +39,33 @@ def _format_chunk_for_embedding(chunk: CodeChunk) -> str:
     )
 
 
+def _chunk_and_embed_files(
+    files: list[IndexFileItem],
+    settings: Settings,
+) -> tuple[list[CodeChunk], list[list[float]]]:
+    """Chunk source files cleanly and batch-compute embeddings using configured provider."""
+    all_chunks: list[CodeChunk] = []
+    for file_item in files:
+        all_chunks.extend(
+            chunk_file(
+                file_path=file_item.path,
+                content=file_item.content,
+                language=file_item.language,
+            )
+        )
+    if not all_chunks:
+        return [], []
+    embedder = get_embedding_provider(settings)
+    vectors = embedder.embed_texts([_format_chunk_for_embedding(chunk) for chunk in all_chunks])
+    return all_chunks, vectors
+
+
 @router.post("/index", response_model=IndexResponse, status_code=status.HTTP_200_OK)
 def index_repository(payload: IndexRequest) -> IndexResponse:
-    """Chunk files, generate embeddings, and store vectors in Qdrant for one repo."""
+    """Chunk files, generate embeddings, and replace all vectors for one repo."""
     settings = get_settings()
-    embedder = get_embedding_provider(settings)
     store = get_vector_store(settings)
-
-    all_chunks: list[CodeChunk] = []
-    for file_item in payload.files:
-        file_chunks = chunk_file(
-            file_path=file_item.path,
-            content=file_item.content,
-            language=file_item.language,
-        )
-        all_chunks.extend(file_chunks)
+    all_chunks, vectors = _chunk_and_embed_files(payload.files, settings)
 
     if not all_chunks:
         store.delete_repository_vectors(
@@ -60,9 +78,6 @@ def index_repository(payload: IndexRequest) -> IndexResponse:
             chunks_created=0,
             collection=settings.qdrant_collection_name,
         )
-
-    texts = [_format_chunk_for_embedding(chunk) for chunk in all_chunks]
-    vectors = embedder.embed_texts(texts)
 
     try:
         stored_count = store.upsert_chunks(
@@ -85,6 +100,64 @@ def index_repository(payload: IndexRequest) -> IndexResponse:
         repository_id=payload.repository_id,
         files_processed=len(payload.files),
         chunks_created=stored_count,
+        collection=settings.qdrant_collection_name,
+    )
+
+
+@router.post(
+    "/index/incremental",
+    response_model=IncrementalIndexResponse,
+    status_code=status.HTTP_200_OK,
+)
+def incremental_index_repository(payload: IncrementalIndexRequest) -> IncrementalIndexResponse:
+    """Incrementally remove stale paths and re-embed only modified/added files."""
+    settings = get_settings()
+    store = get_vector_store(settings)
+
+    paths_to_clear = list(
+        dict.fromkeys(
+            [*payload.removed_paths, *(item.path for item in payload.modified_files)]
+        )
+    )
+
+    try:
+        store.delete_files_vectors(
+            repository_id=payload.repository_id,
+            user_id=payload.user_id,
+            file_paths=paths_to_clear,
+        )
+        all_chunks, vectors = _chunk_and_embed_files(payload.modified_files, settings)
+        upserted = 0
+        if all_chunks:
+            upserted = store.upsert_chunks(
+                repository_id=payload.repository_id,
+                user_id=payload.user_id,
+                commit_sha=payload.commit_sha,
+                branch=payload.branch,
+                chunks=all_chunks,
+                vectors=vectors,
+                replace_existing=False,
+            )
+        total_chunks = store.count_repository_vectors(
+            repository_id=payload.repository_id,
+            user_id=payload.user_id,
+        )
+    except Exception as exc:
+        logger.exception(
+            "Incremental Qdrant update failed for repository %s",
+            payload.repository_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Vector store error during incremental indexing: {exc}",
+        ) from exc
+
+    return IncrementalIndexResponse(
+        repository_id=payload.repository_id,
+        files_updated=len(payload.modified_files),
+        files_removed=len(payload.removed_paths),
+        chunks_upserted=upserted,
+        total_chunks=total_chunks,
         collection=settings.qdrant_collection_name,
     )
 

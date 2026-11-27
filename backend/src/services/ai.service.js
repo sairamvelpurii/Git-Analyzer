@@ -86,6 +86,39 @@ export async function indexRepositoryFiles({
 }
 
 /**
+ * Incrementally re-indexes modified/added files and removes deleted paths from Qdrant.
+ */
+export async function incrementalIndexRepository({
+  repositoryId,
+  userId,
+  commitSha,
+  branch,
+  modifiedFiles = [],
+  removedPaths = [],
+}) {
+  try {
+    const client = buildClient(120000);
+    const { data } = await client.post('/api/v1/index/incremental', {
+      repository_id: repositoryId.toString(),
+      user_id: userId.toString(),
+      commit_sha: commitSha,
+      branch,
+      modified_files: modifiedFiles,
+      removed_paths: removedPaths,
+    });
+    return {
+      repositoryId: data.repository_id,
+      filesUpdated: data.files_updated,
+      filesRemoved: data.files_removed,
+      chunksUpserted: data.chunks_upserted,
+      totalChunks: data.total_chunks,
+    };
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to incrementally update repository code vectors');
+  }
+}
+
+/**
  * Deletes all Qdrant vectors scoped to `(repositoryId, userId)`.
  * Logs a warning rather than blocking repository deletion if the AI service is offline.
  */
@@ -133,6 +166,41 @@ export async function queryCodebase({
     return data;
   } catch (err) {
     handleAiServiceError(err, 'Failed to generate AI codebase answer');
+  }
+}
+
+/**
+ * Opens an SSE stream against FastAPI `POST /api/v1/query/stream`.
+ */
+export async function openRagStream({
+  repositoryId,
+  userId,
+  repositoryName,
+  question,
+  topK = 6,
+  history = [],
+  llmProvider,
+  llmModel,
+}) {
+  try {
+    const client = buildClient(120000);
+    const response = await client.post(
+      '/api/v1/query/stream',
+      {
+        repository_id: repositoryId.toString(),
+        user_id: userId.toString(),
+        repository_name: repositoryName,
+        question,
+        top_k: topK,
+        history,
+        llm_provider: llmProvider || null,
+        llm_model: llmModel || null,
+      },
+      { responseType: 'stream' },
+    );
+    return response.data;
+  } catch (err) {
+    handleAiServiceError(err, 'Failed to stream AI codebase answer');
   }
 }
 

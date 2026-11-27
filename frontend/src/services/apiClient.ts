@@ -8,10 +8,15 @@ import type { ApiErrorResponse, ApiSuccessResponse } from '@/types/api';
  * `docs/14-API-REFERENCE.md`.
  */
 
-const BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3001/api').replace(
-  /\/+$/,
-  '',
-);
+const BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  'http://localhost:3001/api'
+).replace(/\/+$/, '');
+
+export function getApiBaseUrl(): string {
+  return BASE_URL;
+}
 
 const TOKEN_STORAGE_KEY = 'git_analyzer_jwt_token';
 

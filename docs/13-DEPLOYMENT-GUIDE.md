@@ -255,7 +255,7 @@ VITE_API_URL=http://localhost:3001                  # Required (Frontend -> Back
 | `GITHUB_CLIENT_ID` | `backend` | **Required** | `Iv1.8a61f9b3a7aba766` | OAuth Client ID of the GitHub App, used during user sign-in / GitHub OAuth callback exchange. |
 | `GITHUB_CLIENT_SECRET` | `backend` | **Required** | `a1b2c3d4...` | OAuth Client Secret of the GitHub App, paired with `GITHUB_CLIENT_ID` to exchange authorization codes for user tokens. |
 | `GITHUB_WEBHOOK_SECRET` | `backend` | **Required** | `whsec_...` | Shared secret configured in your GitHub App webhook settings; used to verify `X-Hub-Signature-256` HMAC-SHA256 headers on `POST /api/webhooks/github`. |
-| `LLM_PROVIDER` | `ai-service` | **Required** | `ollama` | Selects the active LLM backend in `app/services/llm_provider.py`. Supported values: `ollama` (local) or `groq` (hosted API). |
+| `LLM_PROVIDER` | `ai-service` | **Required** | `ollama` | Selects the active LLM backend in `app/services/llm_provider.py`. Supported values: `ollama` (local), `openrouter` (free & cloud models), or `groq` (hosted API). |
 | `LLM_MODEL` | `ai-service` | Optional | `llama3.2` | Model identifier passed to the active provider (e.g., `llama3.2` or `qwen2.5-coder:7b` for Ollama; `llama-3.1-8b-instant` or `llama-3.3-70b-versatile` for Groq). |
 | `OLLAMA_BASE_URL` | `ai-service` | Conditional | `http://localhost:11434` | **Required when `LLM_PROVIDER=ollama`.** URL where the Ollama server listens. Inside Docker on Mac/Windows/Linux (with `extra_hosts`), use `http://host.docker.internal:11434`. |
 | `GROQ_API_KEY` | `ai-service` | Conditional | `gsk_...` | **Required when `LLM_PROVIDER=groq`.** API key created at [console.groq.com](https://console.groq.com). |

@@ -274,4 +274,54 @@ describe('Phase 6 Pull Request Analysis & GitHub Webhook Security', () => {
     expect(ownerReviews.body.data.reviews).toHaveLength(1);
     expect(ownerReviews.body.data.reviews[0].findings).toHaveLength(2);
   });
+
+  it('handles default-branch push webhooks incrementally when repository was already indexed', async () => {
+    const { repo } = await seedUserAndPr('push-inc@example.com', 6099);
+
+    let capturedIncremental = null;
+    const outcome = await pullRequestsService.handleGitHubWebhookEvent(
+      'push',
+      'deliv-push-inc-1',
+      {
+        ref: 'refs/heads/main',
+        after: 'd'.repeat(40),
+        repository: { id: 6099 },
+        commits: [
+          {
+            added: ['src/newFeature.js'],
+            modified: ['src/existing.js', 'package-lock.json'],
+            removed: ['src/legacy.js'],
+          },
+        ],
+      },
+      {
+        ghClient: {
+          getFileContent: async (_inst, _owner, _name, filePath) => ({
+            path: filePath,
+            content: `export const file = '${filePath}';\n`,
+          }),
+        },
+        aiClient: {
+          incrementalIndexRepository: async (payload) => {
+            capturedIncremental = payload;
+            return { totalChunks: 19 };
+          },
+        },
+      },
+    );
+
+    expect(outcome.statusCode).toBe(202);
+    expect(outcome.action).toBe('push_incremental');
+    expect(outcome.incremental).toBe(1);
+    expect(capturedIncremental.removedPaths).toEqual(['src/legacy.js']);
+    // Lockfile skipped automatically; only source files sent
+    expect(capturedIncremental.modifiedFiles.map((f) => f.path)).toEqual([
+      'src/newFeature.js',
+      'src/existing.js',
+    ]);
+
+    const updatedRepo = await Repository.findById(repo._id);
+    expect(updatedRepo.totalChunks).toBe(19);
+    expect(updatedRepo.lastIndexedCommit).toBe('d'.repeat(40));
+  });
 });

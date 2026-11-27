@@ -216,3 +216,62 @@ def test_qdrant_embedded_disk_persistence(tmp_path):
     reader.close()
     assert len(hits) == 1
     assert hits[0]["symbol_name"] == "ping_health"
+
+
+def test_api_incremental_index_updates_and_removes_scoped_files():
+    client = TestClient(app)
+
+    init_res = client.post(
+        "/api/v1/index",
+        json={
+            "repository_id": "repo-inc-1",
+            "user_id": "user-inc-1",
+            "commit_sha": "aaaaaaa",
+            "branch": "main",
+            "files": [
+                {
+                    "path": "src/alpha.py",
+                    "language": "python",
+                    "content": "def alpha_keep():\n    return 'keep'\n",
+                },
+                {
+                    "path": "src/beta.py",
+                    "language": "python",
+                    "content": "def beta_old():\n    return 'old'\n",
+                },
+            ],
+        },
+    )
+    assert init_res.status_code == 200
+    assert init_res.json()["chunks_created"] == 2
+
+    inc_res = client.post(
+        "/api/v1/index/incremental",
+        json={
+            "repository_id": "repo-inc-1",
+            "user_id": "user-inc-1",
+            "commit_sha": "bbbbbbb",
+            "branch": "main",
+            "modified_files": [
+                {
+                    "path": "src/gamma.py",
+                    "language": "python",
+                    "content": "def gamma_new():\n    return 'new'\n",
+                }
+            ],
+            "removed_paths": ["src/beta.py"],
+        },
+    )
+    assert inc_res.status_code == 200
+    body = inc_res.json()
+    assert body["files_updated"] == 1
+    assert body["files_removed"] == 1
+    assert body["chunks_upserted"] == 1
+    assert body["total_chunks"] == 2
+
+    store = get_vector_store(get_settings())
+    embedder = get_embedding_provider(get_settings())
+    alpha_hits = store.search("repo-inc-1", "user-inc-1", embedder.embed_query("alpha_keep"), top_k=5)
+    beta_hits = store.search("repo-inc-1", "user-inc-1", embedder.embed_query("beta_old"), top_k=5)
+    assert any(h["file_path"] == "src/alpha.py" for h in alpha_hits)
+    assert not any(h["file_path"] == "src/beta.py" for h in beta_hits)

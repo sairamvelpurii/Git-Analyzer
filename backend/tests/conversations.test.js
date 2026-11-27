@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
@@ -140,5 +141,65 @@ describe('Phase 5 Conversations & Grounded RAG Q&A Persistence', () => {
       .set('Authorization', `Bearer ${owner.token}`);
     expect(delRes.status).toBe(200);
     expect(await Message.countDocuments({ conversationId: convId })).toBe(0);
+  });
+
+  it('streams SSE token chunks and persists assistant message + citations on done', async () => {
+    const owner = await registerWithRepo('sse-owner@example.com', 'completed', 4199);
+    const convRes = await request(app)
+      .post('/api/conversations')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ repositoryId: owner.repo._id.toString() });
+    const convId = convRes.body.data.conversation.id;
+
+    const sseFrames = [
+      'event: token\ndata: {"event":"token","text":"Tokens "}\n\n',
+      'event: token\ndata: {"event":"token","text":"verify cleanly."}\n\n',
+      'event: done\ndata: {"event":"done","citations":[{"file_path":"src/auth.js","start_line":1,"end_line":10,"score":0.9,"snippet":"verify()"}],"provider":"openrouter","model":"openrouter/free","latency_ms":210}\n\n',
+    ];
+
+    const written = [];
+    let ended = false;
+    const mockRes = {
+      statusCode: 0,
+      headers: {},
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      setHeader(k, v) {
+        this.headers[k] = v;
+      },
+      flushHeaders() {},
+      write(chunk) {
+        written.push(chunk);
+      },
+      end() {
+        ended = true;
+      },
+    };
+
+    await conversationsService.streamQuestionInConversation(
+      owner.user,
+      convId,
+      { content: 'How do tokens verify?', topK: 4 },
+      mockRes,
+      {
+        aiClient: {
+          openRagStream: async () => Readable.from(sseFrames),
+        },
+      },
+    );
+
+    expect(ended).toBe(true);
+    expect(mockRes.headers['Content-Type']).toBe('text/event-stream');
+    const fullOutput = written.join('');
+    expect(fullOutput).toContain('event: meta');
+    expect(fullOutput).toContain('event: token');
+    expect(fullOutput).toContain('event: done');
+
+    const stored = await Message.find({ conversationId: convId }).sort({ createdAt: 1 });
+    expect(stored).toHaveLength(2);
+    expect(stored[1].content).toBe('Tokens verify cleanly.');
+    expect(stored[1].citations[0].filePath).toBe('src/auth.js');
   });
 });

@@ -1,7 +1,7 @@
 # Project Status — AI Codebase & Pull Request Analyzer
 
 ## Last Updated
-2026-11-26
+2026-11-27
 
 ## Project Objective
 Build an AI-powered developer assistant (**Git-Analyzer**) that connects to GitHub repositories via a GitHub App, understands source code via code-aware Retrieval-Augmented Generation (RAG), answers natural-language questions with exact file and line citations, and automatically analyzes pull requests using local-first LLMs.
@@ -101,8 +101,10 @@ Status: COMPLETED (core workspace polish done; future incremental enhancements n
 - [x] Automatic `push` webhook indexing dispatch for default branch commits
 - [x] Plain-English UX pass across landing, public pages, workspace controls, and Settings GitHub App controls
 - [x] Resilient offline fallbacks (frontend Demo Mode, backend development in-process fallback when Redis is absent)
-- [ ] Optional future optimization: wire frontend Chat UI directly to Express SSE proxy for token-by-token streaming (FastAPI `/api/v1/query/stream` already implements SSE; Chat UI currently uses REST `POST /api/conversations/:id/messages`)
-- [ ] Optional future optimization: file-level delta diff re-indexing on push webhooks (currently re-indexes repository files cleanly on default-branch push)
+- [x] Live SSE streaming proxy wired from backend to frontend (`POST /api/conversations/:id/messages/stream` -> `/api/v1/query/stream`) with real-time UI token rendering
+- [x] File-level delta diff re-indexing on push webhooks (`POST /api/v1/index/incremental`, `delete_files_vectors`) for lightweight commits
+- [x] Swappable OpenRouter provider support in `llm_provider.py` with automatic headers and error handling
+- [x] Frontend route code-splitting with `React.lazy()` and `Suspense` in `App.tsx` reducing initial bundle size to 454 kB
 
 ### ✅ Phase 8 — Testing & Deployment Configuration
 Status: COMPLETED (automated test suites passing; container files authored — host Docker runtime not available on this machine to run `docker compose build`)
@@ -117,12 +119,12 @@ All checks ran cleanly after the final code edits:
 
 - **Frontend (`cd frontend`):**
   - `npm run typecheck`: exited `0` (0 TypeScript errors)
-  - `npm run build`: exited `0` (`vite build` succeeded in `3.34s`)
+  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `454 kB`)
   - `npm test` (`vitest run`): `1 passed (1)` file, **`7 passed (7)`** tests (`src/__tests__/App.test.tsx`)
 - **Backend (`cd backend && npm test`):**
-  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`22 passed, 22 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
+  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`24 passed, 24 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
 - **AI Service (`cd ai-service && .\.venv\Scripts\python.exe -m pytest -v`):**
-  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`16 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
+  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`17 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
 - **Live Integration Smoke Check (`127.0.0.1:8000`):**
   - Verified live `fastembed` (`sentence-transformers/all-MiniLM-L6-v2`) chunk indexing into embedded disk Qdrant (`QDRANT_URL=local`), OpenRouter RAG query (`provider: openrouter`, `model: openrouter/free`), and vector cleanup (`deleted: true`).
 

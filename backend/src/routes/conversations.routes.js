@@ -49,5 +49,11 @@ router.post(
   validate(messageSchema),
   conversationsController.postMessage,
 );
+router.post(
+  '/:id/messages/stream',
+  aiRateLimiter,
+  validate(messageSchema),
+  conversationsController.streamMessage,
+);
 
 export default router;

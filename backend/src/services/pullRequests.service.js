@@ -4,6 +4,7 @@ import { Review } from '../models/Review.js';
 import { User } from '../models/User.js';
 import { ApiError } from '../utils/apiError.js';
 import { ERROR_CODES } from '../utils/constants.js';
+import { detectLanguage, isIndexableFile } from '../utils/fileFilter.js';
 import { logger } from '../utils/logger.js';
 import * as aiService from './ai.service.js';
 import * as githubService from './github.service.js';
@@ -513,10 +514,80 @@ export async function handleGitHubWebhookEvent(
       return { statusCode: 200, action: 'ignored_push' };
     }
 
+    const addedOrModified = new Set();
+    const removed = new Set();
+    for (const commit of body?.commits || []) {
+      for (const p of commit.removed || []) {
+        addedOrModified.delete(p);
+        removed.add(p);
+      }
+      for (const p of [...(commit.added || []), ...(commit.modified || [])]) {
+        removed.delete(p);
+        addedOrModified.add(p);
+      }
+    }
+
+    const indexableChangedPaths = [...addedOrModified].filter((p) => isIndexableFile(p, 0));
+    const removedPaths = [...removed];
+
     const connectedRepos = await Repository.find({ githubId: ghRepoId });
     let queued = 0;
+    let incremental = 0;
+
     for (const repo of connectedRepos) {
-      if (ref === `refs/heads/${repo.defaultBranch}`) {
+      if (ref !== `refs/heads/${repo.defaultBranch}`) continue;
+
+      const canRunIncremental =
+        repo.indexingStatus === 'completed' &&
+        (indexableChangedPaths.length > 0 || removedPaths.length > 0) &&
+        indexableChangedPaths.length <= 25 &&
+        !body?.forced;
+
+      if (canRunIncremental) {
+        const downloadedFiles = [];
+        for (const filePath of indexableChangedPaths) {
+          try {
+            const file = await ghClient.getFileContent(
+              repo.installationId,
+              repo.owner,
+              repo.name,
+              filePath,
+              repo.defaultBranch,
+            );
+            if (file.content && file.content.trim().length > 0) {
+              downloadedFiles.push({
+                path: file.path,
+                language: detectLanguage(file.path) || 'text',
+                content: file.content,
+              });
+            }
+          } catch {
+            // Skip files deleted in later commits within the same push
+          }
+        }
+
+        const commitSha = body?.after || repo.lastIndexedCommit || '0'.repeat(40);
+        const result = await aiClient.incrementalIndexRepository({
+          repositoryId: repo._id.toString(),
+          userId: repo.userId.toString(),
+          commitSha,
+          branch: repo.defaultBranch,
+          modifiedFiles: downloadedFiles,
+          removedPaths,
+        });
+
+        await Repository.updateOne(
+          { _id: repo._id, userId: repo.userId },
+          {
+            $set: {
+              lastIndexedAt: new Date(),
+              ...( /^[0-9a-f]{40}$/i.test(commitSha) ? { lastIndexedCommit: commitSha } : {} ),
+              ...( typeof result?.totalChunks === 'number' ? { totalChunks: result.totalChunks } : {} ),
+            },
+          },
+        );
+        incremental += 1;
+      } else {
         await indexingService.triggerIndexing(
           repo.userId,
           repo._id.toString(),
@@ -526,7 +597,12 @@ export async function handleGitHubWebhookEvent(
         queued += 1;
       }
     }
-    return { statusCode: queued > 0 ? 202 : 200, action: 'push', queued };
+    return {
+      statusCode: queued > 0 || incremental > 0 ? 202 : 200,
+      action: incremental > 0 ? 'push_incremental' : 'push',
+      queued,
+      incremental,
+    };
   }
 
   if (event === 'installation' && body?.action === 'deleted' && body?.installation?.id) {

@@ -233,9 +233,56 @@ class _OpenAICompatibleProvider(LLMProvider):
         temperature: float = 0.2,
         max_tokens: int = 1600,
     ) -> AsyncIterator[str]:
-        text = await self.generate(prompt, system_prompt, temperature, max_tokens)
-        if text:
-            yield text
+        if not self._api_key:
+            raise LLMProviderError(
+                f"{self._missing_key_env} is not configured in ai-service/.env."
+            )
+
+        payload = {
+            "model": self._model,
+            "stream": True,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST",
+                    self._api_url,
+                    json=payload,
+                    headers=self._build_headers(),
+                ) as response:
+                    if response.status_code >= 400:
+                        body = await response.aread()
+                        raise LLMProviderError(
+                            f"{self._provider_slug} stream returned HTTP {response.status_code}: {body.decode('utf-8', 'ignore')[:250]}"
+                        )
+                    async for raw_line in response.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line.removeprefix("data:").strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            event = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = event.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        token = delta.get("content") or ""
+                        if token:
+                            yield str(token)
+        except httpx.HTTPError as exc:
+            raise LLMProviderError(
+                f"{self._provider_slug} streaming failed: {exc}"
+            ) from exc
 
 
 class GroqProvider(_OpenAICompatibleProvider):

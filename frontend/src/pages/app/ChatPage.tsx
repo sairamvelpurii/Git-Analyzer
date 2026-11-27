@@ -60,6 +60,8 @@ export const ChatPage: React.FC = () => {
     queryConvId ?? repoConversations[0]?.id ?? null,
   );
   const [isSending, setIsSending] = useState(false);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [streamingAnswer, setStreamingAnswer] = useState<string>('');
 
   useEffect(() => {
     if (queryConvId && repoConversations.some((c) => c.id === queryConvId)) {
@@ -116,6 +118,8 @@ export const ChatPage: React.FC = () => {
     }
 
     setIsSending(true);
+    setPendingQuestion(question);
+    setStreamingAnswer('');
     try {
       let targetConvId = activeConvId;
       if (!targetConvId) {
@@ -124,7 +128,11 @@ export const ChatPage: React.FC = () => {
         setActiveConvId(targetConvId);
         setSearchParams({ conversationId: targetConvId });
       }
-      await chatService.postMessage(targetConvId, question);
+      await chatService.streamMessage(targetConvId, question, {
+        onToken: (chunk) => {
+          setStreamingAnswer((prev) => prev + chunk);
+        },
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['conversations'] }),
         queryClient.invalidateQueries({
@@ -138,10 +146,12 @@ export const ChatPage: React.FC = () => {
         description:
           err instanceof Error
             ? err.message
-            : 'Make sure the Python AI service and Ollama/Groq are reachable.',
+            : 'Make sure the Python AI service and configured LLM provider are reachable.',
       });
     } finally {
       setIsSending(false);
+      setPendingQuestion(null);
+      setStreamingAnswer('');
     }
   };
 
@@ -224,7 +234,7 @@ export const ChatPage: React.FC = () => {
 
         <Card padding="md" className="lg:col-span-8 xl:col-span-9 flex flex-col justify-between gap-4 bg-paper">
           <div className="flex-1 overflow-y-auto space-y-4 max-h-[520px] pr-1">
-            {activeMessages.length === 0 ? (
+            {activeMessages.length === 0 && !pendingQuestion ? (
               <EmptyState
                 icon={<Bot className="h-6 w-6" />}
                 title={`Ask anything about ${activeRepo?.fullName ?? 'this codebase'}`}
@@ -232,13 +242,41 @@ export const ChatPage: React.FC = () => {
                 className="bg-surface"
               />
             ) : (
-              activeMessages.map((msg) => (
-                <ChatBubble
-                  key={msg.id}
-                  message={msg}
-                  repositoryId={activeRepo?.id ?? ''}
-                />
-              ))
+              <>
+                {activeMessages.map((msg) => (
+                  <ChatBubble
+                    key={msg.id}
+                    message={msg}
+                    repositoryId={activeRepo?.id ?? ''}
+                  />
+                ))}
+                {pendingQuestion && (
+                  <ChatBubble
+                    message={{
+                      id: 'pending-user-msg',
+                      conversationId: activeConvId ?? 'pending',
+                      role: 'user',
+                      content: pendingQuestion,
+                      citations: [],
+                      createdAt: new Date().toISOString(),
+                    }}
+                    repositoryId={activeRepo?.id ?? ''}
+                  />
+                )}
+                {pendingQuestion && (
+                  <ChatBubble
+                    message={{
+                      id: 'streaming-assistant-msg',
+                      conversationId: activeConvId ?? 'pending',
+                      role: 'assistant',
+                      content: streamingAnswer || 'Searching indexed code blocks and thinking...',
+                      citations: [],
+                      createdAt: new Date().toISOString(),
+                    }}
+                    repositoryId={activeRepo?.id ?? ''}
+                  />
+                )}
+              </>
             )}
 
             {activeMessages.length === 0 && isRepoIndexed && (

@@ -130,6 +130,40 @@ class QdrantVectorStore:
             wait=True,
         )
 
+    def delete_files_vectors(
+        self,
+        repository_id: str,
+        user_id: str,
+        file_paths: list[str],
+    ) -> None:
+        """Delete vectors only for specific modified/removed file paths in one repo."""
+        cleaned = [p for p in file_paths if p]
+        if not cleaned:
+            return
+        self.ensure_collection()
+        base_filter = self._scope_filter(repository_id=repository_id, user_id=user_id)
+        base_filter.must.append(
+            models.FieldCondition(
+                key="filePath",
+                match=models.MatchAny(any=cleaned),
+            )
+        )
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=models.FilterSelector(filter=base_filter),
+            wait=True,
+        )
+
+    def count_repository_vectors(self, repository_id: str, user_id: str) -> int:
+        """Return total indexed vector chunks currently stored for (repository_id, user_id)."""
+        self.ensure_collection()
+        result = self.client.count(
+            collection_name=self.collection_name,
+            count_filter=self._scope_filter(repository_id=repository_id, user_id=user_id),
+            exact=True,
+        )
+        return int(result.count)
+
     def upsert_chunks(
         self,
         repository_id: str,
