@@ -128,23 +128,30 @@ Status: COMPLETED
 - [x] **Automation & Offline Reporting:** Added `Repository.autoPublishPrReviews` preference (`PATCH /api/repositories/:id/settings` + auto-publish in `processPrAnalysisJob` + toggle in `RepoDetailPage.tsx`) and one-click `.md` review report export on `PRAnalysisPage.tsx`; updated user LLM defaults so unassigned users inherit `ai-service/.env` provider configuration seamlessly
 - [x] **Full-Stack End-to-End Verification (`e2e/`):** Built `e2e/full-workflow.test.js` spinning up real FastAPI (`uvicorn` + Qdrant) + Express + `MongoMemoryServer` + MCP client and testing registration, multi-branch indexing, symbol search, insights, SSE streaming Agentic RAG, PR review generation, HMAC webhook validation, and MCP tool execution over live HTTP
 
+### ✅ Phase 11 — Final Audit, Bug Fixes, Security Review & Deployment Handover
+Status: COMPLETED (all safe local & live OpenRouter/MongoDB Atlas tests verified; cloud deploy & GitHub App tests BLOCKED pending user accounts/credentials)
+- [x] **Comprehensive Audit & Reports:** Authored `docs/FINAL-PROJECT-AUDIT.md`, `docs/PRODUCTION-TEST-REPORT.md`, `docs/SECURITY-AUDIT.md`, `docs/DEPLOYMENT-ARCHITECTURE.md`, `docs/DEPLOYMENT-GUIDE.md`, `docs/KNOWN-LIMITATIONS.md`, `docs/OPERATIONS-GUIDE.md`, and updated `README.md`
+- [x] **Safe Bug & Security Fixes:** Unlocked AI PR analysis for public URL repos (`pullRequests.service.js`), added `logger.debug` (`logger.js`), fixed OpenRouter null-content / reasoning-budget exhaustion in PR analysis (`llm_provider.py`, `pr_analyzer.py`), added concurrent duplicate indexing guard (`indexing.service.js`), enabled multi-origin `CORS_ORIGIN` & opt-in `ALLOW_IN_PROCESS_QUEUE_FALLBACK` (`config.js`, `app.js`, `queue.service.js`), hardened prompt-injection XML escaping (`re.IGNORECASE`), fixed `SettingsPage`/`DashboardPage`/`LoginPage`/`FileExplorerPage` UI defects
+- [x] **Deployment Readiness Configs:** Added `frontend/vercel.json`, `frontend/.env.example`, `render.yaml`, and updated root/backend/ai-service `.env.example` templates
+
 ## Latest Verified Test Results
 All checks ran cleanly after the final code edits:
 
 - **Frontend (`cd frontend`):**
   - `npm run typecheck`: exited `0` (0 TypeScript errors)
-  - `npm run build`: exited `0` (`vite build` succeeded with code-split chunks; initial bundle `464 kB`)
+  - `npm run build`: exited `0` (`vite build` succeeded; initial bundle `464.72 kB`)
   - `npm test` (`vitest run`): `1 passed (1)` file, **`11 passed (11)`** tests (`src/__tests__/App.test.tsx`)
 - **Backend (`cd backend && npm test`):**
-  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`29 passed, 29 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
+  - Jest (`--runInBand` with `mongodb-memory-server` and mocked external Octokit/AI/queue dispatchers): **`6 passed, 6 total`** suites, **`31 passed, 31 total`** tests (`tests/auth.test.js`, `tests/models.test.js`, `tests/github-repos.test.js`, `tests/indexing.test.js`, `tests/conversations.test.js`, `tests/pull-requests-webhooks.test.js`)
 - **AI Service (`cd ai-service && .\.venv\Scripts\python.exe -m pytest -v`):**
-  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`19 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
+  - pytest (with Qdrant `:memory:` / embedded `path:`, `hash_fallback` embedder, and `MockLLMProvider`): **`20 passed`** tests (`tests/test_indexing.py`, `tests/test_rag.py`, `tests/test_pr_review.py`)
 - **MCP Server (`cd mcp-server && npm test`):**
   - Node test runner: **`3 passed, 3 total`** tests (`tests/server.test.js`)
 - **Full-Stack E2E Workflow (`cd e2e && npm test`):**
   - Live HTTP integration test (`Express` + `MongoMemoryServer` + `uvicorn FastAPI` + `Qdrant` + `MCP`): **`1 passed, 1 total`** full-journey test (`full-workflow.test.js`)
-- **Live Integration Smoke Check (`127.0.0.1:8000`):**
-  - Verified live `fastembed` (`sentence-transformers/all-MiniLM-L6-v2`) chunk indexing into embedded disk Qdrant (`QDRANT_URL=local`), OpenRouter RAG query (`provider: openrouter`, `model: openrouter/free`), and vector cleanup (`deleted: true`).
+- **Live Integration & Security Verification:**
+  - Verified live registration/login/logout revocation, public repo indexing (`sindresorhus/is`: 13 files -> 646 chunks via `fastembed` into embedded disk Qdrant), duplicate indexing protection, symbol search, codebase insights, OpenRouter RAG Q&A + off-repo refusal, and OpenRouter PR review (`POST /api/v1/analyze-pr` returning 4 findings in 7.29s).
+  - Dependency security audits: `npm audit` = 0 vulnerabilities in `frontend/` and `backend/`; `pip check` = no broken requirements; built `frontend/dist` verified free of server/API secrets.
 
 ## Live Server & Runtime Notes
 - Currently running background dev servers on this machine:
