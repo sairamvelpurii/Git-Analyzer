@@ -76,7 +76,7 @@ def hybrid_rerank_hits(
             by_id[key] = merged
 
     ranked = sorted(by_id.values(), key=lambda h: float(h.get("score", 0.0)), reverse=True)
-    return ranked[: max(top_k, len(ranked))]
+    return ranked[: max(1, top_k)]
 
 
 def _estimate_chars(text: str) -> int:

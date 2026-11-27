@@ -52,6 +52,7 @@ function writeLog(level, message, meta) {
 }
 
 export const logger = {
+  debug: (message, meta) => writeLog('debug', message, meta),
   info: (message, meta) => writeLog('info', message, meta),
   warn: (message, meta) => writeLog('warn', message, meta),
   error: (message, meta) => writeLog('error', message, meta),

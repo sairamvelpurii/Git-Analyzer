@@ -224,7 +224,9 @@ class _OpenAICompatibleProvider(LLMProvider):
         choices = data.get("choices") or []
         if not choices:
             return ""
-        return str(choices[0].get("message", {}).get("content", "")).strip()
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        return str(content if content is not None else "").strip()
 
     async def stream(
         self,

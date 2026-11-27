@@ -29,7 +29,7 @@ Return ONLY valid JSON matching this exact structure (no markdown commentary out
       "line": 42,
       "end_line": 48,
       "title": "Short clear headline",
-      "description": "Plain-English explanation of why this could fail or pose a risk.",
+      "description": "Plain-English explanation of why this could be a potential issue (not a guaranteed bug) and what condition could trigger it.",
       "suggestion": "Concrete fix or safeguard.",
       "confidence": 0.85
     }
@@ -85,11 +85,19 @@ def annotate_unified_diff(patch: str | None, max_lines: int = 240) -> str:
 
 
 def sanitize_pr_text(text: str) -> str:
-    """Escape PR XML boundary tags in untrusted PR text or diffs."""
-    return (
-        sanitize_untrusted_text(text, "untrusted_pr_diff")
-        .replace("</changed_file>", "&lt;/changed_file&gt;")
-        .replace("</untrusted_code_context>", "&lt;/untrusted_code_context&gt;")
+    """Escape PR XML boundary tags in untrusted PR text or diffs (case-insensitive)."""
+    escaped = sanitize_untrusted_text(text, "untrusted_pr_diff")
+    escaped = re.sub(
+        r"</\s*changed_file\s*>",
+        "&lt;/changed_file&gt;",
+        escaped,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"</\s*untrusted_code_context\s*>",
+        "&lt;/untrusted_code_context&gt;",
+        escaped,
+        flags=re.IGNORECASE,
     )
 
 

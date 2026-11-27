@@ -22,10 +22,10 @@ app.set('trust proxy', 1);
 // 1. Security HTTP headers
 app.use(helmet());
 
-// 2. Restrict browser requests to the configured React frontend origin
+// 2. Restrict browser requests to the configured React frontend origin(s)
 app.use(
   cors({
-    origin: config.corsOrigin,
+    origin: config.corsOrigins.length <= 1 ? config.corsOrigin : config.corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],

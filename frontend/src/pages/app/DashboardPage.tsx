@@ -194,7 +194,9 @@ export const DashboardPage: React.FC = () => {
               </>
             )}
             <span className="font-mono text-ink">
-              {user?.preferredLlmProvider}/{user?.preferredLlmModel}
+              {user?.preferredLlmProvider
+                ? `${user.preferredLlmProvider}/${user.preferredLlmModel ?? 'default'}`
+                : 'server default'}
             </span>.
           </p>
 

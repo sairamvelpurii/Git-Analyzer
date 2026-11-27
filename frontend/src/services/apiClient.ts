@@ -94,8 +94,7 @@ export async function apiRequest<T>(
     throw new ApiClientError({
       status: 0,
       code: 'NETWORK_UNAVAILABLE',
-      message:
-        'Could not reach the backend server at localhost:3001. Start the backend or use Demo Mode.',
+      message: `Could not reach the backend server (${BASE_URL}). Verify the backend is running or use Demo Mode.`,
       isNetworkError: true,
     });
   }

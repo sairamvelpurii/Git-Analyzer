@@ -79,6 +79,24 @@ export async function triggerIndexing(
   }
 
   const targetBranch = branch || repo.defaultBranch || 'main';
+
+  if (!force && ['queued', 'indexing'].includes(repo.indexingStatus)) {
+    const activeJob = await IndexingJob.findOne({
+      repositoryId: repo._id,
+      userId,
+      status: { $in: ['queued', 'processing'] },
+      createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) },
+    }).sort({ createdAt: -1 });
+
+    if (activeJob) {
+      return {
+        alreadyUpToDate: false,
+        alreadyInProgress: true,
+        job: serializeIndexingJob(activeJob, repo.fullName),
+      };
+    }
+  }
+
   const details = await ghClient.getRepositoryDetails(
     repo.installationId,
     repo.owner,

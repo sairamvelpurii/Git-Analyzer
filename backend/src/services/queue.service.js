@@ -42,9 +42,12 @@ function getOrCreateQueue(name) {
 export async function enqueueRepoIndexing(payload, devFallbackRunner) {
   const redisUp = await pingRedis();
   if (!redisUp) {
-    if (config.nodeEnv === 'development' && typeof devFallbackRunner === 'function') {
+    if (
+      (config.nodeEnv === 'development' || config.allowInProcessQueueFallback) &&
+      typeof devFallbackRunner === 'function'
+    ) {
       logger.warn(
-        'Redis unavailable — running repo indexing job in local in-process dev fallback',
+        'Redis unavailable — running repo indexing job in local in-process fallback',
         { indexingJobId: payload.indexingJobId },
       );
       const fallbackJobId = `dev-local-${payload.indexingJobId}`;
@@ -84,9 +87,12 @@ export async function enqueueRepoIndexing(payload, devFallbackRunner) {
 export async function enqueuePrAnalysis(payload, devFallbackRunner) {
   const redisUp = await pingRedis();
   if (!redisUp) {
-    if (config.nodeEnv === 'development' && typeof devFallbackRunner === 'function') {
+    if (
+      (config.nodeEnv === 'development' || config.allowInProcessQueueFallback) &&
+      typeof devFallbackRunner === 'function'
+    ) {
       logger.warn(
-        'Redis unavailable — running PR analysis job in local in-process dev fallback',
+        'Redis unavailable — running PR analysis job in local in-process fallback',
         { pullRequestId: payload.pullRequestId },
       );
       const fallbackJobId = `dev-pr-${payload.pullRequestId}`;

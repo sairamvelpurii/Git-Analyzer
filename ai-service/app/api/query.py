@@ -53,5 +53,8 @@ async def stream_query_repository(payload: QueryRequest) -> StreamingResponse:
                 yield f"event: {event_name}\ndata: {json.dumps(item)}\n\n"
         except LLMProviderError as exc:
             yield f"event: error\ndata: {json.dumps({'detail': str(exc)})}\n\n"
+        except Exception as exc:
+            logger.exception("Unexpected error during streaming RAG query for repo %s", payload.repository_id)
+            yield f"event: error\ndata: {json.dumps({'detail': f'RAG streaming failed: {exc}'})}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

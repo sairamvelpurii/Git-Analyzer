@@ -16,11 +16,14 @@ export const triggerRepositoryIndexing = asyncHandler(async (req, res) => {
     statusCode: 202,
     data: {
       alreadyUpToDate: result.alreadyUpToDate,
+      alreadyInProgress: Boolean(result.alreadyInProgress),
       job: result.job,
     },
     message: result.alreadyUpToDate
       ? 'Repository is already indexed at the latest commit'
-      : 'Repository indexing job queued',
+      : result.alreadyInProgress
+        ? 'Repository indexing is already in progress'
+        : 'Repository indexing job queued',
   });
 });
 

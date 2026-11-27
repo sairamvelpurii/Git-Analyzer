@@ -32,13 +32,20 @@ if (isProduction && !/^[0-9a-f]{64}$/i.test(tokenEncryptionKey)) {
  * All modules import settings from here instead of reading `process.env` directly.
  * Making the object frozen prevents accidental mutation at runtime.
  */
+const corsOriginRaw = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const corsOrigins = corsOriginRaw
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 export const config = Object.freeze({
   nodeEnv,
   isProduction,
   isTest: nodeEnv === 'test',
   port: Number.parseInt(process.env.PORT || '3001', 10),
-  corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
-  frontendUrl: process.env.FRONTEND_URL || process.env.CORS_ORIGIN || 'http://localhost:5173',
+  corsOrigin: corsOrigins[0] || 'http://localhost:5173',
+  corsOrigins,
+  frontendUrl: process.env.FRONTEND_URL || corsOrigins[0] || 'http://localhost:5173',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/git-analyzer',
   jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
@@ -56,6 +63,7 @@ export const config = Object.freeze({
     privateKey: process.env.GITHUB_PRIVATE_KEY || '',
   }),
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
+  allowInProcessQueueFallback: process.env.ALLOW_IN_PROCESS_QUEUE_FALLBACK === 'true',
   aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000',
   aiInternalSecret: process.env.AI_INTERNAL_SECRET || '',
   defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || '',

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Avatar, Badge, Button, Card, Checkbox, Input, Select } from '@/components/ui';
+import { Avatar, Badge, Button, Card, Input, Select } from '@/components/ui';
 import type { LLMProviderType } from '@/types';
 import { githubService } from '@/services/githubService';
 import { useAuthStore } from '@/stores/authStore';
@@ -13,10 +13,9 @@ export const SettingsPage: React.FC = () => {
 
   const [name, setName] = useState(user?.name ?? 'Maya Lin');
   const [provider, setProvider] = useState<LLMProviderType>(
-    user?.preferredLlmProvider ?? 'ollama',
+    user?.preferredLlmProvider ?? 'openrouter',
   );
-  const [model, setModel] = useState(user?.preferredLlmModel ?? 'qwen2.5-coder:7b');
-  const [autoAnalyzePrs, setAutoAnalyzePrs] = useState(true);
+  const [model, setModel] = useState(user?.preferredLlmModel ?? 'openrouter/free');
 
   const handleSaveProfile = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -112,9 +111,22 @@ export const SettingsPage: React.FC = () => {
           </Badge>
         </div>
         <p className="text-sm text-body">
-          Connected as <span className="font-mono text-ink">@{user?.githubUsername ?? 'maya-lin'}</span>{' '}
-          (Installation #{user?.installationId ?? 58291044}). Read-only access to repository
-          contents and pull requests.
+          {user?.githubConnected ? (
+            <>
+              Connected as{' '}
+              <span className="font-mono text-ink">
+                @{user.githubUsername ?? 'github-user'}
+              </span>{' '}
+              (Installation #{user.installationId ?? 'active'}). Read-only access to repository
+              contents and pull requests.
+            </>
+          ) : (
+            <>
+              No GitHub App installation is linked to this account yet. You can still connect
+              any public repository by URL, or install the GitHub App for private repositories
+              and automated webhook PR reviews.
+            </>
+          )}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <Button
@@ -183,12 +195,11 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
 
-          <Checkbox
-            label="Auto-analyze newly opened Pull Requests via GitHub Webhooks"
-            description="Requires a GitHub App webhook secret configured in the backend environment."
-            checked={autoAnalyzePrs}
-            onChange={(e) => setAutoAnalyzePrs(e.target.checked)}
-          />
+          <p className="text-xs text-quiet border-t border-[var(--ga-hairline)] pt-3">
+            Automated PR webhook analysis runs whenever a connected repository receives a signed
+            GitHub webhook event. You can toggle automatic comment posting per repository on each
+            repository&apos;s detail page.
+          </p>
 
           <div className="flex justify-end">
             <Button type="submit" variant="primary" size="sm">

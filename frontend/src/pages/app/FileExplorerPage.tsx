@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, FileCode2, FolderTree, GitBranch, MessageSquareCode } from 'lucide-react';
-import { Badge, Button, Card, CodeBlock, EmptyState, Input, Select, Tabs } from '@/components/ui';
+import { Badge, Button, Card, CodeBlock, EmptyState, ErrorState, Input, Select, Tabs } from '@/components/ui';
 import { FileTree } from '@/components/features/repos/FileTree';
 import {
   useRepositories,
@@ -282,7 +282,21 @@ export const FileExplorerPage: React.FC = () => {
         </Card>
 
         <div className="lg:col-span-8">
-          {selectedFileData ? (
+          {!isDemoMode && (liveTreeQuery.isError || liveFileQuery.isError) ? (
+            <ErrorState
+              title="Unable to load repository file"
+              errorCode="GITHUB_FETCH_ERROR"
+              message={
+                (liveFileQuery.error instanceof Error && liveFileQuery.error.message) ||
+                (liveTreeQuery.error instanceof Error && liveTreeQuery.error.message) ||
+                'Failed to fetch file content from GitHub.'
+              }
+              onRetry={() => {
+                void liveTreeQuery.refetch();
+                if (queryPath) void liveFileQuery.refetch();
+              }}
+            />
+          ) : selectedFileData ? (
             <CodeBlock
               variant="fileViewer"
               filePath={queryPath}

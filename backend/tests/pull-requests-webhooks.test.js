@@ -448,4 +448,65 @@ describe('Phase 6 Pull Request Analysis & GitHub Webhook Security', () => {
     expect(review.publishedToGitHub).toBe(true);
     expect(review.githubReviewId).toBe(554433);
   });
+
+  it('allows triggering AI PR analysis for public repositories without installationId while still blocking GitHub comment publishing', async () => {
+    const reg = await request(app).post('/api/auth/register').send({
+      name: 'Public PR Analyst',
+      email: 'pub-pr@example.com',
+      password: 'Password123',
+    });
+    const userId = reg.body.data.user.id;
+    const pubRepo = await Repository.create({
+      userId,
+      githubId: 6199,
+      fullName: 'public-org/open-lib',
+      name: 'open-lib',
+      owner: 'public-org',
+      installationId: null,
+      isPrivate: false,
+      indexingStatus: 'completed',
+    });
+    const pubPr = await PullRequest.create({
+      repositoryId: pubRepo._id,
+      userId,
+      githubPrNumber: 5,
+      title: 'Fix typo in parser',
+      author: 'contributor',
+      baseBranch: 'main',
+      headBranch: 'fix/typo',
+      headSha: 'c'.repeat(40),
+      state: 'open',
+      url: 'https://github.com/public-org/open-lib/pull/5',
+    });
+
+    const result = await pullRequestsService.triggerPullRequestAnalysis(
+      userId,
+      pubPr._id.toString(),
+      {
+        enqueueFn: async (payload) => {
+          expect(payload.installationId).toBeNull();
+          return { bullJobId: 'pub-pr-job-1', mode: 'in_process_dev' };
+        },
+      },
+    );
+    expect(result.queued).toBe(true);
+
+    // Publishing comments to GitHub without GitHub App installation must still return 400
+    await expect(
+      pullRequestsService.publishReviewToGitHub(userId, pubPr._id.toString()),
+    ).rejects.toThrow(/GitHub App installation/i);
+
+    // Gracefully falls back to cached PR metadata if live GitHub PR file fetch rejects
+    const detail = await pullRequestsService.getPullRequestDetail(
+      userId,
+      pubPr._id.toString(),
+      {
+        isGitHubAppConfigured: () => true,
+        getPullRequestDetailsAndFiles: async () => {
+          throw new Error('GitHub transient 500');
+        },
+      },
+    );
+    expect(detail.pullRequest.title).toBe('Fix typo in parser');
+  });
 });

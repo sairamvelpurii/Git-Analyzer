@@ -284,13 +284,6 @@ export async function triggerPullRequestAnalysis(
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
-  if (!repo.installationId) {
-    throw new ApiError(
-      400,
-      ERROR_CODES.GITHUB_NOT_CONNECTED,
-      'Posting comments onto GitHub PRs requires a connected GitHub App installation. You can still export reviews as Markdown.',
-    );
-  }
 
   prDoc.analysisStatus = 'analyzing';
   await prDoc.save();

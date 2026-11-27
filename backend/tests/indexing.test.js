@@ -326,4 +326,67 @@ describe('Phase 4 Indexing Pipeline, Worker Stages & Tenant Isolation', () => {
       .send({ autoPublishPrReviews: false });
     expect(patchIntruder.status).toBe(404);
   });
+
+  it('prevents duplicate concurrent indexing jobs and handles empty repositories gracefully', async () => {
+    const { userId, repo } = await createUserAndRepo('dup-empty@example.com', 9199);
+    const sha = 'd'.repeat(40);
+
+    // Seed an active processing job and mark repository as indexing
+    await Repository.updateOne({ _id: repo._id }, { $set: { indexingStatus: 'indexing' } });
+    await IndexingJob.create({
+      repositoryId: repo._id,
+      userId,
+      status: 'processing',
+      stage: 'fetching_files',
+      commitSha: sha,
+    });
+
+    const dupResult = await indexingService.triggerIndexing(
+      userId,
+      repo._id.toString(),
+      { force: false },
+      {
+        enqueueFn: async () => {
+          throw new Error('Should not enqueue duplicate active indexing job');
+        },
+      },
+    );
+    expect(dupResult.alreadyInProgress).toBe(true);
+    expect(dupResult.job.status).toBe('processing');
+
+    // Empty repository completes cleanly with 0 files and 0 chunks
+    const emptyJob = await IndexingJob.create({
+      repositoryId: repo._id,
+      userId,
+      status: 'queued',
+      stage: 'queued',
+      commitSha: sha,
+    });
+    const emptyOutcome = await indexingService.processIndexingJob(
+      {
+        indexingJobId: emptyJob._id.toString(),
+        repositoryId: repo._id.toString(),
+        userId,
+        installationId: null,
+        owner: 'acme',
+        name: 'empty-repo',
+        branch: 'main',
+        commitSha: sha,
+      },
+      {
+        ghClient: {
+          getRepositoryTree: async () => ({ commitSha: sha, indexableFiles: [] }),
+        },
+        aiClient: {
+          indexRepositoryFiles: async () => {
+            throw new Error('AI service should not be called for 0 indexable files');
+          },
+        },
+      },
+    );
+    expect(emptyOutcome).toEqual({ filesProcessed: 0, chunksCreated: 0 });
+    const repoAfterEmpty = await Repository.findById(repo._id);
+    expect(repoAfterEmpty.indexingStatus).toBe('completed');
+    expect(repoAfterEmpty.totalChunks).toBe(0);
+  });
 });

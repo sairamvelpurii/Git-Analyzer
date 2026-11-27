@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from app.models.query import ChatHistoryMessage
 
 RAG_SYSTEM_PROMPT = """You are Git-Analyzer, a careful software engineering assistant answering questions about one specific repository.
@@ -20,9 +21,18 @@ GROUNDING RULES:
 
 
 def sanitize_untrusted_text(text: str, tag_name: str = "untrusted_code_context") -> str:
-    """Prevent malicious code comments from closing our boundary XML delimiter."""
-    return text.replace(f"</{tag_name}>", f"&lt;/{tag_name}&gt;").replace(
-        "</code_chunk>", "&lt;/code_chunk&gt;"
+    """Prevent malicious code comments from closing boundary XML delimiters (case-insensitive)."""
+    escaped = re.sub(
+        rf"</\s*{re.escape(tag_name)}\s*>",
+        f"&lt;/{tag_name}&gt;",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"</\s*code_chunk\s*>",
+        "&lt;/code_chunk&gt;",
+        escaped,
+        flags=re.IGNORECASE,
     )
 
 

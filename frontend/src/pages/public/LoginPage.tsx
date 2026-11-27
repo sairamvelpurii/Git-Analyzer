@@ -17,8 +17,8 @@ export const LoginPage: React.FC = () => {
   const login = useAuthStore((s) => s.login);
   const demoLogin = useAuthStore((s) => s.demoLogin);
 
-  const [email, setEmail] = useState('maya.lin@example.edu');
-  const [password, setPassword] = useState('DevPassword2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [showDemoFallback, setShowDemoFallback] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);

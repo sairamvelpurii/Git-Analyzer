@@ -25,7 +25,7 @@ from app.prompts.pr_review import (
     build_pr_review_prompt,
 )
 from app.services.embeddings import EmbeddingProvider, get_embedding_provider
-from app.services.llm_provider import LLMProvider, get_llm_provider
+from app.services.llm_provider import LLMProvider, LLMProviderError, get_llm_provider
 from app.services.rag_pipeline import _format_delimited_context
 from app.services.retrieval import QdrantVectorStore, get_vector_store
 
@@ -299,8 +299,12 @@ class PRAnalyzer:
             prompt=prompt,
             system_prompt=PR_REVIEW_SYSTEM_PROMPT,
             temperature=0.1,
-            max_tokens=2000,
+            max_tokens=3000,
         )
+        if not raw_output.strip():
+            raise LLMProviderError(
+                f"LLM provider '{llm.provider_name}' ({llm.model_name}) returned an empty response."
+            )
         latency_ms = max(0, int((time.perf_counter() - start) * 1000))
         fallback_file = analyzable[0][0].filename
         return _parse_review_response(raw_output, fallback_file, llm.model_name, latency_ms)
