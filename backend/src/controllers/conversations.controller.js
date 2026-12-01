@@ -6,7 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
  * GET /api/conversations
  */
 export const listConversations = asyncHandler(async (req, res) => {
-  const query = req.validated?.query || {};
+  const query = req.validated?.query || req.query || {};
   const result = await conversationsService.listConversations(req.user._id, query);
 
   return sendSuccess(res, {
@@ -18,13 +18,28 @@ export const listConversations = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /api/chat/:repositoryId
+ */
+export const listRepositoryConversations = asyncHandler(async (req, res) => {
+  const query = req.validated?.query || req.query || {};
+  const result = await conversationsService.listConversations(req.user._id, {
+    ...query,
+    repositoryId: req.params.repositoryId,
+  });
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    data: { conversations: result.conversations },
+    pagination: result.pagination,
+    message: 'Repository conversations retrieved',
+  });
+});
+
+/**
  * POST /api/conversations
  */
 export const createConversation = asyncHandler(async (req, res) => {
-  const conversation = await conversationsService.createConversation(
-    req.user._id,
-    req.body,
-  );
+  const conversation = await conversationsService.createConversation(req.user._id, req.body);
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -34,12 +49,13 @@ export const createConversation = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/conversations/:id
+ * GET /api/conversations/:id & GET /api/chat/conversations/:conversationId
  */
 export const getConversation = asyncHandler(async (req, res) => {
+  const conversationId = req.params.id || req.params.conversationId;
   const result = await conversationsService.getConversationWithMessages(
     req.user._id,
-    req.params.id,
+    conversationId,
   );
 
   return sendSuccess(res, {
@@ -50,13 +66,11 @@ export const getConversation = asyncHandler(async (req, res) => {
 });
 
 /**
- * DELETE /api/conversations/:id
+ * DELETE /api/conversations/:id & DELETE /api/chat/conversations/:conversationId
  */
 export const deleteConversation = asyncHandler(async (req, res) => {
-  const result = await conversationsService.deleteConversation(
-    req.user._id,
-    req.params.id,
-  );
+  const conversationId = req.params.id || req.params.conversationId;
+  const result = await conversationsService.deleteConversation(req.user._id, conversationId);
 
   return sendSuccess(res, {
     statusCode: 200,
@@ -95,7 +109,7 @@ export const streamMessage = asyncHandler(async (req, res) => {
 });
 
 /**
- * POST /api/ai/chat
+ * POST /api/chat
  */
 export const quickAiChat = asyncHandler(async (req, res) => {
   const result = await conversationsService.chatWithRepository(req.user, req.body);

@@ -2,190 +2,313 @@ import { IndexingJob } from '../models/IndexingJob.js';
 import { Repository } from '../models/Repository.js';
 import { ApiError } from '../utils/apiError.js';
 import { ERROR_CODES } from '../utils/constants.js';
-import { detectLanguage } from '../utils/fileFilter.js';
 import { logger } from '../utils/logger.js';
-import * as aiService from './ai.service.js';
 import * as githubService from './github.service.js';
-import * as queueService from './queue.service.js';
+import { chunkFile, formatChunkForEmbedding } from './rag/codeChunker.js';
+import { getEmbeddingGenerator } from './rag/embeddingGenerator.js';
+import { loadRepositorySourceFiles } from './rag/repositoryLoader.js';
+import { getVectorStoreClient } from './rag/vectorStoreClient.js';
 
-/**
- * Repository Indexing Orchestration Service
- *
- * Shared by both Express HTTP endpoints (`POST /api/repositories/:id/index`)
- * and the BullMQ `repo-indexing` worker so stage updates stay consistent.
- */
+const ACTIVE_JOB_STATUSES = ['queued', 'processing'];
+const FALLBACK_COMMIT_SHA = '0'.repeat(40);
 
-const MAX_FILES_PER_INDEX_RUN = 150;
-const DOWNLOAD_CONCURRENCY = 5;
-
-function computeProgressPercent(jobDoc) {
-  if (jobDoc.status === 'completed') return 100;
-  if (jobDoc.status === 'failed' || jobDoc.status === 'queued') return 0;
-
-  const total = jobDoc.progress?.totalFiles || 0;
-  const processed = jobDoc.progress?.processedFiles || 0;
-  if (total === 0) {
-    return jobDoc.stage === 'fetching_files' ? 15 : 5;
-  }
-  const downloadRatio = Math.min(1, processed / total);
-  if (jobDoc.stage === 'fetching_files') {
-    return Math.round(10 + downloadRatio * 55);
-  }
-  if (jobDoc.stage === 'chunking_and_embedding') {
-    return 75;
-  }
-  return 50;
-}
-
-export function serializeIndexingJob(jobDoc, repositoryFullName = '') {
+export function serializeIndexingJob(jobDoc) {
   return {
     id: jobDoc._id.toString(),
     repositoryId: jobDoc.repositoryId.toString(),
-    repositoryFullName,
+    userId: jobDoc.userId.toString(),
     status: jobDoc.status,
     stage: jobDoc.stage,
-    progressPercent: computeProgressPercent(jobDoc),
     progress: {
-      totalFiles: jobDoc.progress?.totalFiles || 0,
-      processedFiles: jobDoc.progress?.processedFiles || 0,
-      totalChunks: jobDoc.progress?.totalChunks || 0,
+      totalFiles: jobDoc.progress?.totalFiles ?? 0,
+      processedFiles: jobDoc.progress?.processedFiles ?? 0,
+      totalChunks: jobDoc.progress?.totalChunks ?? 0,
     },
     commitSha: jobDoc.commitSha,
     branch: jobDoc.branch || 'main',
     error: jobDoc.error || null,
-    startedAt: jobDoc.startedAt,
-    completedAt: jobDoc.completedAt,
+    startedAt: jobDoc.startedAt || null,
+    completedAt: jobDoc.completedAt || null,
     createdAt: jobDoc.createdAt,
   };
 }
 
 /**
- * Validates ownership, checks if indexing is already active or up-to-date,
- * creates an `IndexingJob`, and dispatches work to BullMQ.
+ * Executes the full repository ingestion -> chunking -> embedding -> Qdrant storage pipeline.
  */
-export async function triggerIndexing(
+export async function executeIndexingPipeline({
+  jobId,
   userId,
   repositoryId,
-  { branch, force = false } = {},
-  {
-    ghClient = githubService,
-    enqueueFn = queueService.enqueueRepoIndexing,
-    aiClient = aiService,
-  } = {},
-) {
+  branch,
+  ghClient = githubService.createGitHubLoaderClient(),
+  embeddingGenerator = getEmbeddingGenerator(),
+  vectorStore = getVectorStoreClient(),
+}) {
   const repo = await Repository.findOne({ _id: repositoryId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
 
   const targetBranch = branch || repo.defaultBranch || 'main';
+  const startedAt = new Date();
 
-  if (!force && ['queued', 'indexing'].includes(repo.indexingStatus)) {
-    const activeJob = await IndexingJob.findOne({
+  try {
+    await IndexingJob.findByIdAndUpdate(jobId, {
+      $set: {
+        status: 'processing',
+        stage: 'fetching_files',
+        startedAt,
+      },
+    });
+
+    const loaded = await loadRepositorySourceFiles({
+      owner: repo.owner,
+      name: repo.name,
+      branch: targetBranch,
+      ghClient,
+      onProgress: async ({ processedFiles, totalFiles }) => {
+        await IndexingJob.findByIdAndUpdate(jobId, {
+          $set: {
+            'progress.totalFiles': totalFiles,
+            'progress.processedFiles': processedFiles,
+          },
+        });
+      },
+    });
+
+    if (!loaded.files || loaded.files.length === 0) {
+      throw new ApiError(
+        422,
+        ERROR_CODES.VALIDATION_ERROR,
+        'No supported source code files found to index in this repository.',
+      );
+    }
+
+    await IndexingJob.findByIdAndUpdate(jobId, {
+      $set: {
+        stage: 'chunking_and_embedding',
+        'progress.totalFiles': loaded.files.length,
+        'progress.processedFiles': loaded.files.length,
+      },
+    });
+
+    const chunks = [];
+    for (const file of loaded.files) {
+      chunks.push(...chunkFile(file.path, file.content, file.language));
+    }
+
+    if (chunks.length === 0) {
+      throw new ApiError(
+        422,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Repository files contained no indexable code chunks.',
+      );
+    }
+
+    const vectors = await embeddingGenerator.embedTexts(chunks.map(formatChunkForEmbedding));
+
+    const effectiveCommitSha =
+      loaded.commitSha && /^[0-9a-f]{40}$/i.test(loaded.commitSha)
+        ? loaded.commitSha
+        : FALLBACK_COMMIT_SHA;
+
+    await vectorStore.upsertChunks({
+      repositoryId: repo._id.toString(),
+      userId: userId.toString(),
+      commitSha: effectiveCommitSha,
+      branch: targetBranch,
+      chunks,
+      vectors,
+      replaceExisting: true,
+    });
+
+    const completedAt = new Date();
+    const updatedJob = await IndexingJob.findByIdAndUpdate(
+      jobId,
+      {
+        $set: {
+          status: 'completed',
+          stage: 'completed',
+          commitSha: effectiveCommitSha,
+          progress: {
+            totalFiles: loaded.files.length,
+            processedFiles: loaded.files.length,
+            totalChunks: chunks.length,
+          },
+          error: null,
+          completedAt,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+
+    await Repository.findByIdAndUpdate(repo._id, {
+      $set: {
+        indexingStatus: 'completed',
+        indexingError: null,
+        defaultBranch: targetBranch,
+        lastIndexedCommit: effectiveCommitSha,
+        lastIndexedAt: completedAt,
+        totalFiles: loaded.files.length,
+        totalChunks: chunks.length,
+      },
+    });
+
+    return serializeIndexingJob(updatedJob);
+  } catch (err) {
+    const errorMessage = err?.message || 'Repository indexing failed';
+    logger.error('Repository indexing failed', {
+      repositoryId: repositoryId.toString(),
+      jobId: jobId.toString(),
+      error: errorMessage,
+    });
+
+    await Promise.all([
+      IndexingJob.findByIdAndUpdate(jobId, {
+        $set: {
+          status: 'failed',
+          stage: 'failed',
+          error: errorMessage,
+          completedAt: new Date(),
+        },
+      }),
+      Repository.findByIdAndUpdate(repo._id, {
+        $set: {
+          indexingStatus: 'failed',
+          indexingError: errorMessage,
+        },
+      }),
+    ]);
+
+    return null;
+  }
+}
+
+/**
+ * Triggers indexing for a repository owned by `userId`.
+ * Guards against duplicate concurrent indexing runs and redundant unchanged re-indexing.
+ */
+export async function triggerIndexing(
+  userId,
+  repositoryId,
+  { branch, force = false } = {},
+  deps = {},
+) {
+  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
+
+  const targetBranch = branch?.trim() || repo.defaultBranch || 'main';
+  const ghService = deps.ghClient || githubService;
+
+  const existingActive = await IndexingJob.findOne({
+    repositoryId: repo._id,
+    userId,
+    status: { $in: ACTIVE_JOB_STATUSES },
+  }).sort({ createdAt: -1 });
+
+  if (existingActive) {
+    return {
+      alreadyUpToDate: false,
+      alreadyInProgress: true,
+      job: serializeIndexingJob(existingActive),
+    };
+  }
+
+  let headCommitSha = repo.lastIndexedCommit || FALLBACK_COMMIT_SHA;
+  try {
+    if (typeof ghService.getRepositoryDetails === 'function') {
+      const details = await ghService.getRepositoryDetails(repo.owner, repo.name, targetBranch);
+      if (details?.headCommitSha && /^[0-9a-f]{40}$/i.test(details.headCommitSha)) {
+        headCommitSha = details.headCommitSha;
+      }
+    }
+  } catch (err) {
+    if (err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 429)) {
+      throw err;
+    }
+  }
+
+  if (
+    !force &&
+    repo.indexingStatus === 'completed' &&
+    repo.lastIndexedCommit &&
+    headCommitSha === repo.lastIndexedCommit &&
+    repo.totalChunks > 0
+  ) {
+    const latestCompleted = await IndexingJob.findOne({
       repositoryId: repo._id,
       userId,
-      status: { $in: ['queued', 'processing'] },
-      createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) },
+      status: 'completed',
     }).sort({ createdAt: -1 });
 
-    if (activeJob) {
+    if (latestCompleted) {
       return {
-        alreadyUpToDate: false,
-        alreadyInProgress: true,
-        job: serializeIndexingJob(activeJob, repo.fullName),
+        alreadyUpToDate: true,
+        alreadyInProgress: false,
+        job: serializeIndexingJob(latestCompleted),
       };
     }
   }
 
-  const details = await ghClient.getRepositoryDetails(
-    repo.installationId,
-    repo.owner,
-    repo.name,
-    targetBranch,
-  );
-  const headSha =
-    details.headCommitSha && /^[0-9a-f]{40}$/i.test(details.headCommitSha)
-      ? details.headCommitSha
-      : repo.lastIndexedCommit || '0'.repeat(40);
-
-  const branchAlreadyIndexed =
-    targetBranch === repo.defaultBranch ||
-    (repo.indexedBranches || []).includes(targetBranch);
-
-  if (
-    !force &&
-    branchAlreadyIndexed &&
-    targetBranch === repo.defaultBranch &&
-    repo.indexingStatus === 'completed' &&
-    repo.lastIndexedCommit === headSha
-  ) {
-    const latestJob = await IndexingJob.findOne({
-      repositoryId: repo._id,
-      userId,
-    }).sort({ createdAt: -1 });
-    return {
-      alreadyUpToDate: true,
-      job: latestJob
-        ? serializeIndexingJob(latestJob, repo.fullName)
-        : null,
-    };
-  }
-
-  const jobDoc = await IndexingJob.create({
+  const job = await IndexingJob.create({
     repositoryId: repo._id,
     userId,
     status: 'queued',
     stage: 'queued',
-    commitSha: headSha,
+    commitSha: headCommitSha,
     branch: targetBranch,
-    progress: { totalFiles: 0, processedFiles: 0, totalChunks: 0 },
   });
 
-  await Repository.updateOne(
-    { _id: repo._id, userId },
-    { $set: { indexingStatus: 'queued' } },
-  );
+  await Repository.findByIdAndUpdate(repo._id, {
+    $set: {
+      indexingStatus: 'indexing',
+      indexingError: null,
+    },
+  });
 
-  const payload = {
-    indexingJobId: jobDoc._id.toString(),
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    installationId: repo.installationId,
-    owner: repo.owner,
-    name: repo.name,
-    fullName: repo.fullName,
+  const pipelineArgs = {
+    jobId: job._id,
+    userId,
+    repositoryId: repo._id,
     branch: targetBranch,
-    commitSha: headSha,
+    ghClient: deps.ghClient || githubService.createGitHubLoaderClient(),
+    embeddingGenerator: deps.embeddingGenerator,
+    vectorStore: deps.vectorStore,
   };
 
-  try {
-    const { bullJobId } = await enqueueFn(payload, (jobPayload) =>
-      processIndexingJob(jobPayload, { ghClient, aiClient }),
-    );
-    jobDoc.bullJobId = bullJobId ? String(bullJobId) : null;
-    await jobDoc.save();
-  } catch (err) {
-    // Revert queued status cleanly if dispatch fails
-    jobDoc.status = 'failed';
-    jobDoc.stage = 'failed';
-    jobDoc.error = err.message;
-    jobDoc.completedAt = new Date();
-    await jobDoc.save();
-    await Repository.updateOne(
-      { _id: repo._id, userId },
-      { $set: { indexingStatus: 'failed' } },
-    );
-    throw err;
+  if (deps.runSync === true) {
+    const completed = await executeIndexingPipeline(pipelineArgs);
+    const finalJob = completed || serializeIndexingJob(await IndexingJob.findById(job._id));
+    return {
+      alreadyUpToDate: false,
+      alreadyInProgress: false,
+      job: finalJob,
+    };
+  }
+
+  if (deps.scheduleInBackground !== false) {
+    setImmediate(() => {
+      executeIndexingPipeline(pipelineArgs).catch((err) => {
+        logger.error('Background indexing runner failed', {
+          jobId: job._id.toString(),
+          message: err.message,
+        });
+      });
+    });
   }
 
   return {
     alreadyUpToDate: false,
-    job: serializeIndexingJob(jobDoc, repo.fullName),
+    alreadyInProgress: false,
+    job: serializeIndexingJob(job),
   };
 }
 
 /**
- * Returns live repository indexing status + latest IndexingJob record.
+ * Returns repository indexing state and the latest job progress for `userId`.
  */
 export async function getIndexingStatus(userId, repositoryId) {
   const repo = await Repository.findOne({ _id: repositoryId, userId });
@@ -193,186 +316,29 @@ export async function getIndexingStatus(userId, repositoryId) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
 
-  const latestJob = await IndexingJob.findOne({
-    repositoryId: repo._id,
-    userId,
-  }).sort({ createdAt: -1 });
+  const latestJob = await IndexingJob.findOne({ repositoryId: repo._id, userId }).sort({
+    createdAt: -1,
+  });
 
   return {
     repositoryId: repo._id.toString(),
     indexingStatus: repo.indexingStatus,
-    job: latestJob ? serializeIndexingJob(latestJob, repo.fullName) : null,
+    indexingError: repo.indexingError || null,
+    lastIndexedAt: repo.lastIndexedAt || null,
+    lastIndexedCommit: repo.lastIndexedCommit || null,
+    totalFiles: repo.totalFiles || 0,
+    totalChunks: repo.totalChunks || 0,
+    latestJob: latestJob ? serializeIndexingJob(latestJob) : null,
   };
 }
 
 /**
- * Lists recent indexing jobs owned by `userId` for Workspace progress monitoring.
+ * Lists recent indexing jobs across all repositories owned by `userId`.
  */
-export async function listUserIndexingJobs(userId, limit = 25) {
+export async function listUserIndexingJobs(userId, limit = 20) {
   const jobs = await IndexingJob.find({ userId })
     .sort({ createdAt: -1 })
-    .limit(limit);
+    .limit(Math.min(limit, 50));
 
-  const repoIds = [...new Set(jobs.map((j) => j.repositoryId.toString()))];
-  const repos = await Repository.find({ _id: { $in: repoIds }, userId }).select(
-    '_id fullName',
-  );
-  const nameMap = new Map(repos.map((r) => [r._id.toString(), r.fullName]));
-
-  return jobs.map((job) =>
-    serializeIndexingJob(job, nameMap.get(job.repositoryId.toString()) || ''),
-  );
-}
-
-/**
- * Executes a full indexing pipeline:
- * GitHub Tree -> Download filterable source files -> Python `/api/v1/index` -> MongoDB stats.
- */
-export async function processIndexingJob(
-  payload,
-  { ghClient = githubService, aiClient = aiService, reportProgress } = {},
-) {
-  const { indexingJobId, repositoryId, userId, installationId, owner, name, branch, commitSha } =
-    payload;
-
-  const updateJobAndRepo = async (jobUpdate, repoUpdate) => {
-    if (jobUpdate) {
-      await IndexingJob.updateOne({ _id: indexingJobId, userId }, { $set: jobUpdate });
-    }
-    if (repoUpdate) {
-      const updateOp =
-        repoUpdate.$set || repoUpdate.$addToSet ? repoUpdate : { $set: repoUpdate };
-      await Repository.updateOne({ _id: repositoryId, userId }, updateOp);
-    }
-  };
-
-  try {
-    await updateJobAndRepo(
-      {
-        status: 'processing',
-        stage: 'fetching_files',
-        startedAt: new Date(),
-        error: null,
-      },
-      { indexingStatus: 'indexing' },
-    );
-
-    const treeData = await ghClient.getRepositoryTree(installationId, owner, name, branch);
-    const filesToFetch = (treeData.indexableFiles || []).slice(0, MAX_FILES_PER_INDEX_RUN);
-    const totalFiles = filesToFetch.length;
-
-    await updateJobAndRepo({
-      'progress.totalFiles': totalFiles,
-      'progress.processedFiles': 0,
-    });
-
-    const downloadedFiles = [];
-    for (let i = 0; i < totalFiles; i += DOWNLOAD_CONCURRENCY) {
-      const slice = filesToFetch.slice(i, i + DOWNLOAD_CONCURRENCY);
-      const batchResults = await Promise.all(
-        slice.map(async (item) => {
-          try {
-            const file = await ghClient.getFileContent(
-              installationId,
-              owner,
-              name,
-              item.path,
-              branch,
-            );
-            return {
-              path: file.path,
-              language: detectLanguage(file.path) || 'text',
-              content: file.content,
-            };
-          } catch (err) {
-            logger.warn('Skipping unreadable repository file during indexing', {
-              path: item.path,
-              error: err.message,
-            });
-            return null;
-          }
-        }),
-      );
-
-      for (const entry of batchResults) {
-        if (entry && entry.content.trim().length > 0) {
-          downloadedFiles.push(entry);
-        }
-      }
-
-      const processedCount = Math.min(totalFiles, i + slice.length);
-      await updateJobAndRepo({ 'progress.processedFiles': processedCount });
-      if (typeof reportProgress === 'function') {
-        await reportProgress({ totalFiles, processedFiles: processedCount });
-      }
-    }
-
-    await updateJobAndRepo({ stage: 'chunking_and_embedding' });
-
-    let chunksCreated = 0;
-    if (downloadedFiles.length > 0) {
-      const aiResult = await aiClient.indexRepositoryFiles({
-        repositoryId,
-        userId,
-        commitSha: commitSha || treeData.commitSha || '0'.repeat(40),
-        branch,
-        files: downloadedFiles,
-      });
-      chunksCreated = aiResult.chunksCreated || 0;
-    }
-
-    const resolvedCommit =
-      treeData.commitSha && /^[0-9a-f]{40}$/i.test(treeData.commitSha)
-        ? treeData.commitSha
-        : commitSha;
-
-    const completedAt = new Date();
-    await updateJobAndRepo(
-      {
-        status: 'completed',
-        stage: 'completed',
-        completedAt,
-        progress: {
-          totalFiles,
-          processedFiles: totalFiles,
-          totalChunks: chunksCreated,
-        },
-      },
-      {
-        $set: {
-          indexingStatus: 'completed',
-          lastIndexedAt: completedAt,
-          lastIndexedCommit: resolvedCommit,
-          totalFiles: downloadedFiles.length,
-          totalChunks: chunksCreated,
-        },
-        $addToSet: {
-          indexedBranches: branch || 'main',
-        },
-      },
-    );
-
-    return {
-      filesProcessed: downloadedFiles.length,
-      chunksCreated,
-    };
-  } catch (err) {
-    logger.error('Repository indexing job failed', {
-      repositoryId,
-      indexingJobId,
-      error: err.message,
-    });
-
-    await updateJobAndRepo(
-      {
-        status: 'failed',
-        stage: 'failed',
-        error: err.message,
-        completedAt: new Date(),
-      },
-      { indexingStatus: 'failed' },
-    );
-
-    throw err;
-  }
+  return jobs.map(serializeIndexingJob);
 }

@@ -5,7 +5,7 @@ import { cn } from '@/utils/cn';
  * BrandMark Component
  *
  * Original geometric mark representing nested source brackets & AST code frames
- * for Git-Analyzer. Designed cleanly in crisp SVG strokes with zero drop shadows.
+ * for GitAnalyzer. Designed cleanly in crisp SVG strokes with zero drop shadows.
  */
 export interface BrandMarkProps {
   inverted?: boolean;
@@ -85,7 +85,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
               inverted ? 'text-surface' : 'text-ink',
             )}
           >
-            Git-Analyzer
+            GitAnalyzer
           </span>
           <span
             className={cn(
@@ -93,7 +93,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
               inverted ? 'text-white/60' : 'text-quiet',
             )}
           >
-            code &amp; pr helper
+            ai repo assistant
           </span>
         </span>
       )}

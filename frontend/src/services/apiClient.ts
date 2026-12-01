@@ -3,16 +3,28 @@ import type { ApiErrorResponse, ApiSuccessResponse } from '@/types/api';
 /**
  * Lightweight REST API Client (`fetch` wrapper)
  *
- * Centralizes base URL resolution (`VITE_API_URL`), JSON serialization,
- * JWT Bearer header attachment, and structured error normalization matching
- * `docs/14-API-REFERENCE.md`.
+ * Centralizes base URL resolution (`VITE_API_BASE_URL`), JSON serialization,
+ * JWT Bearer header attachment, and structured error normalization.
  */
 
-const BASE_URL = (
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
-  'http://localhost:3001/api'
-).replace(/\/+$/, '');
+function resolveApiBaseUrl(): string {
+  const raw = (
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_API_URL ||
+    'http://localhost:3001/api'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  // If a bare hosting origin is supplied (e.g. https://gitanalyzer-api.onrender.com),
+  // automatically mount `/api` so REST calls resolve cleanly.
+  if (/^https?:\/\/[^/]+$/i.test(raw)) {
+    return `${raw}/api`;
+  }
+  return raw;
+}
+
+const BASE_URL = resolveApiBaseUrl();
 
 export function getApiBaseUrl(): string {
   return BASE_URL;

@@ -7,11 +7,11 @@ export interface IndexingProgressCardProps {
 }
 
 const stageLabels: Record<IndexingJob['stage'], string> = {
-  queued: 'Waiting in background queue to start scanning',
-  fetching_files: 'Downloading source files from GitHub',
-  chunking_and_embedding: 'Reading functions and saving searchable code blocks',
-  completed: 'Scan complete — ready for questions',
-  failed: 'Scan stopped due to an error',
+  queued: 'Waiting to start repository scan',
+  fetching_files: 'Downloading supported source files from GitHub',
+  chunking_and_embedding: 'Chunking functions and storing vector embeddings',
+  completed: 'Indexing complete — ready for questions',
+  failed: 'Indexing stopped due to an error',
 };
 
 export const IndexingProgressCard: React.FC<IndexingProgressCardProps> = ({ job }) => {
@@ -27,25 +27,25 @@ export const IndexingProgressCard: React.FC<IndexingProgressCardProps> = ({ job 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="font-mono text-xs font-semibold text-ink truncate">
-            {job.repositoryFullName}
+            {job.repositoryFullName || job.repositoryId}
           </span>
-          <span className="font-mono text-[11px] text-quiet">
-            @{job.commitSha.slice(0, 7)}
-          </span>
+          {job.commitSha && (
+            <span className="font-mono text-[11px] text-quiet">
+              @{job.commitSha.slice(0, 7)}
+            </span>
+          )}
         </div>
         <StatusIndicator status={job.status} />
       </div>
 
       <ProgressBar
-        value={job.progressPercent}
+        value={job.progressPercent ?? 10}
         status={barStatus}
         label={stageLabels[job.stage]}
-        sublabel={`${job.progress.processedFiles} / ${job.progress.totalFiles} files · ${job.progress.totalChunks} chunks in code_embeddings`}
+        sublabel={`${job.progress.processedFiles} / ${job.progress.totalFiles} files · ${job.progress.totalChunks} code chunks`}
       />
 
-      {job.error && (
-        <p className="font-mono text-xs text-danger-700">{job.error}</p>
-      )}
+      {job.error && <p className="font-mono text-xs text-danger-700">{job.error}</p>}
     </Card>
   );
 };

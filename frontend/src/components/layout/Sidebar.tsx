@@ -4,140 +4,100 @@ import {
   LayoutDashboard,
   FolderGit2,
   MessageSquareCode,
-  GitPullRequest,
-  History,
-  Settings,
-  PanelLeftClose,
-  PanelLeftOpen,
+  LogOut,
   X,
 } from 'lucide-react';
+import { Avatar } from '@/components/ui';
+import { useAuthStore } from '@/stores/authStore';
 import { cn } from '@/utils/cn';
-import { useUiStore } from '@/stores/uiStore';
 import { BrandMark } from './BrandMark';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
+export interface SidebarProps {
+  mobileOpen: boolean;
+  onClose: () => void;
 }
 
-const navItems: NavItem[] = [
-  { to: '/app/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+const navItems = [
+  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/app/repos', label: 'Repositories', icon: FolderGit2 },
-  { to: '/app/chat', label: 'AI Chat', icon: MessageSquareCode },
-  { to: '/app/pulls', label: 'Pull Requests', icon: GitPullRequest },
-  { to: '/app/history', label: 'History', icon: History },
-  { to: '/app/settings', label: 'Settings', icon: Settings },
+  { to: '/app/chat', label: 'AI Codebase Chat', icon: MessageSquareCode },
 ];
 
-/**
- * Authenticated Workspace Sidebar
- *
- * Collapses cleanly to an icon rail on desktop or slide-over drawer on mobile.
- */
-export const Sidebar: React.FC = () => {
-  const {
-    isSidebarCollapsed,
-    toggleSidebarCollapsed,
-    isMobileSidebarOpen,
-    setMobileSidebarOpen,
-  } = useUiStore();
+export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onClose }) => {
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
 
-  const renderNavLinks = (collapsed: boolean) => (
-    <nav aria-label="Workspace navigation" className="flex-1 px-2.5 py-4 space-y-1">
-      {navItems.map((item) => {
-        const Icon = item.icon;
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            onClick={() => setMobileSidebarOpen(false)}
-            className={({ isActive }) =>
-              cn(
-                'flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-[2px] border transition-colors',
-                isActive
-                  ? 'bg-ink text-surface border-ink'
-                  : 'text-body border-transparent hover:bg-stone hover:text-ink',
-                collapsed && 'justify-center px-2',
-              )
-            }
-            title={collapsed ? item.label : undefined}
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {!collapsed && <span>{item.label}</span>}
-          </NavLink>
-        );
-      })}
-    </nav>
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-surface border-r border-[var(--ga-hairline)] w-[240px]">
+      <div className="h-16 px-4 flex items-center justify-between border-b border-[var(--ga-hairline)]">
+        <Link to="/app" onClick={onClose}>
+          <BrandMark />
+        </Link>
+        <button
+          type="button"
+          onClick={onClose}
+          className="lg:hidden p-1.5 text-quiet hover:text-ink"
+          aria-label="Close sidebar"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Workspace navigation">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              onClick={onClose}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-[2px] transition-colors',
+                  isActive
+                    ? 'bg-ink text-surface'
+                    : 'text-muted hover:text-ink hover:bg-stone',
+                )
+              }
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{item.label}</span>
+            </NavLink>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-[var(--ga-hairline)] space-y-2.5">
+        <div className="flex items-center gap-2.5 px-2 py-1.5">
+          <Avatar name={user?.name || 'Developer'} size="sm" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-ink truncate">{user?.name || 'Developer'}</p>
+            <p className="font-mono text-[11px] text-quiet truncate">
+              {user?.email || ''}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={logout}
+          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted hover:text-danger-700 hover:bg-danger-100/60 rounded-[2px] transition-colors cursor-pointer"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>Sign out</span>
+        </button>
+      </div>
+    </div>
   );
 
   return (
     <>
-      {/* Desktop persistent sidebar */}
-      <aside
-        className={cn(
-          'hidden lg:flex flex-col border-r border-[var(--ga-hairline)] bg-surface shrink-0 transition-[width] duration-200',
-          isSidebarCollapsed ? 'w-[72px]' : 'w-[248px]',
-        )}
-      >
-        <div className="h-14 px-4 border-b border-[var(--ga-hairline)] flex items-center justify-between gap-2">
-          <Link to="/" aria-label="Go to public site">
-            <BrandMark showText={!isSidebarCollapsed} />
-          </Link>
-          <button
-            type="button"
-            onClick={toggleSidebarCollapsed}
-            aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 text-quiet hover:text-ink border border-transparent hover:border-[var(--ga-hairline)] rounded-[2px] cursor-pointer"
-          >
-            {isSidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+      <aside className="hidden lg:block shrink-0">{sidebarContent}</aside>
 
-        {renderNavLinks(isSidebarCollapsed)}
-
-        {!isSidebarCollapsed && (
-          <div className="m-3 p-3 bg-paper border border-[var(--ga-hairline)] rounded-[2px] space-y-1">
-            <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-primary-700 font-medium">
-              Demo Workspace
-            </p>
-            <p className="text-xs text-quiet">
-              Showing sample repository data while the backend API is being built.
-            </p>
-          </div>
-        )}
-      </aside>
-
-      {/* Mobile slide-over drawer */}
-      {isMobileSidebarOpen && (
-        <div
-          className="fixed inset-0 z-50 lg:hidden flex"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mobile workspace navigation"
-        >
-          <div
-            className="fixed inset-0 bg-ink/50"
-            onClick={() => setMobileSidebarOpen(false)}
-          />
-          <aside className="relative z-10 w-64 max-w-[80vw] bg-surface border-r border-ink flex flex-col">
-            <div className="h-14 px-4 border-b border-[var(--ga-hairline)] flex items-center justify-between">
-              <BrandMark />
-              <button
-                type="button"
-                onClick={() => setMobileSidebarOpen(false)}
-                aria-label="Close navigation menu"
-                className="p-1.5 text-quiet hover:text-ink cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {renderNavLinks(false)}
-          </aside>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-ink/40" onClick={onClose} aria-hidden="true" />
+          <div className="relative z-10">{sidebarContent}</div>
         </div>
       )}
     </>

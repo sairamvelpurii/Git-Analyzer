@@ -6,35 +6,24 @@ import { validate } from '../middleware/validate.js';
 
 const router = Router();
 
-const installQuerySchema = {
-  query: z.object({
-    redirectTo: z.string().optional(),
-    redirect: z.enum(['true', 'false']).optional(),
+const validateRepoSchema = {
+  body: z.object({
+    url: z.string().trim().min(1, 'GitHub repository URL is required').max(300),
   }),
 };
 
-const callbackQuerySchema = {
+const fetchRepoQuerySchema = {
   query: z.object({
-    code: z.string().optional(),
-    installation_id: z.string().optional(),
-    setup_action: z.string().optional(),
-    state: z.string().min(1, 'Missing OAuth state'),
+    url: z.string().trim().min(1, 'GitHub repository URL query parameter is required').max(300),
   }),
 };
 
+router.post('/validate', requireAuth, validate(validateRepoSchema), githubController.validateRepository);
 router.get(
-  '/install',
+  '/repository',
   requireAuth,
-  validate(installQuerySchema),
-  githubController.getInstallUrl,
+  validate(fetchRepoQuerySchema),
+  githubController.fetchPublicRepository,
 );
-
-router.get(
-  '/callback',
-  validate(callbackQuerySchema),
-  githubController.handleCallback,
-);
-
-router.get('/repositories', requireAuth, githubController.listGitHubRepositories);
 
 export default router;

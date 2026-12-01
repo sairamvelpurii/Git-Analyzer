@@ -16,7 +16,7 @@ import { logger } from './utils/logger.js';
  */
 const app = express();
 
-// Trust first proxy (Nginx in Docker Compose) for accurate rate-limit IP tracking
+// Trust first proxy (Render) for accurate rate-limit IP tracking
 app.set('trust proxy', 1);
 
 // 1. Security HTTP headers
@@ -43,17 +43,18 @@ if (!config.isTest) {
   );
 }
 
-// 4. Parse JSON bodies while preserving raw Buffer bytes on GitHub webhooks for HMAC-SHA256 verification
-app.use(
-  express.json({
-    limit: '2mb',
-    verify: (req, _res, buf) => {
-      if (req.originalUrl && req.originalUrl.startsWith('/api/webhooks/github')) {
-        req.rawBody = buf;
-      }
-    },
-  }),
-);
+// 4. Parse JSON bodies with bounded size limit
+app.use(express.json({ limit: '2mb' }));
+
+// Root ping endpoint for hosting platform checks
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    service: 'GitAnalyzer API',
+    status: 'ok',
+    health: '/api/health',
+  });
+});
 
 // 5. Apply baseline rate limiter and mount versioned REST routes
 app.use('/api', apiRateLimiter, apiRoutes);

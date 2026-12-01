@@ -8,7 +8,6 @@ import { Repository } from '../src/models/Repository.js';
 import { User } from '../src/models/User.js';
 import * as githubService from '../src/services/github.service.js';
 import * as repositoryService from '../src/services/repository.service.js';
-import { decryptToken, encryptToken } from '../src/utils/crypto.js';
 import { buildFileTree, isIndexableFile, isSafeRepoPath } from '../src/utils/fileFilter.js';
 
 process.env.NODE_ENV = 'test';
@@ -34,26 +33,43 @@ afterAll(async () => {
   }
 });
 
-describe('Phase 3 Crypto, File Filters, & Repository Isolation', () => {
-  it('encrypts and decrypts GitHub tokens with AES-256-GCM and detects tampering', () => {
-    const token = 'ghu_exampleSecretToken123456';
-    const encrypted = encryptToken(token);
+describe('GitAnalyzer Public GitHub Input, Filtering, & Repository Isolation', () => {
+  it('parses valid GitHub URLs and rejects invalid or SSRF hosts', () => {
+    expect(githubService.parseRepoInput('https://github.com/expressjs/express')).toEqual({
+      owner: 'expressjs',
+      name: 'express',
+      fullName: 'expressjs/express',
+    });
 
-    expect(encrypted.startsWith('v1:')).toBe(true);
-    expect(encrypted).not.toContain(token);
-    expect(decryptToken(encrypted)).toBe(token);
+    expect(githubService.parseRepoInput('https://github.com/vercel/next.js.git')).toEqual({
+      owner: 'vercel',
+      name: 'next.js',
+      fullName: 'vercel/next.js',
+    });
 
-    // Flip last character of ciphertext to verify GCM authTag rejects tampering
-    const tampered = encrypted.slice(0, -1) + (encrypted.endsWith('0') ? '1' : '0');
-    expect(() => decryptToken(tampered)).toThrow();
+    expect(githubService.parseRepoInput('facebook/react')).toEqual({
+      owner: 'facebook',
+      name: 'react',
+      fullName: 'facebook/react',
+    });
+
+    expect(() => githubService.parseRepoInput('')).toThrow(/required/i);
+    expect(() => githubService.parseRepoInput('https://evil.internal/owner/repo')).toThrow(
+      /github\.com/i,
+    );
+    expect(() => githubService.parseRepoInput('https://github.com/onlyowner')).toThrow();
+    expect(() => githubService.parseRepoInput('../secret/repo')).toThrow();
   });
 
-  it('filters non-source files, lockfiles, binaries, oversized files, and traversal paths', () => {
+  it('filters supported source files (.js/.ts/.py/.html/.css) and blocks ignored/oversized files', () => {
     expect(isIndexableFile('src/middleware/auth.ts', 1200)).toBe(true);
-    expect(isIndexableFile('Dockerfile', 420)).toBe(true);
+    expect(isIndexableFile('public/index.html', 850)).toBe(true);
+    expect(isIndexableFile('styles/main.css', 650)).toBe(true);
+    expect(isIndexableFile('app/main.py', 900)).toBe(true);
     expect(isIndexableFile('node_modules/express/index.js', 500)).toBe(false);
     expect(isIndexableFile('package-lock.json', 500)).toBe(false);
     expect(isIndexableFile('dist/bundle.min.js', 500)).toBe(false);
+    expect(isIndexableFile('assets/logo.png', 500)).toBe(false);
     expect(isIndexableFile('src/huge.ts', 300 * 1024)).toBe(false);
     expect(isSafeRepoPath('../../etc/passwd')).toBe(false);
 
@@ -61,24 +77,12 @@ describe('Phase 3 Crypto, File Filters, & Repository Isolation', () => {
       { path: 'README.md', type: 'blob', size: 200 },
       { path: 'src/app.ts', type: 'blob', size: 800 },
     ]);
-    // Directories sort before root files
     expect(tree[0].name).toBe('src');
     expect(tree[0].type).toBe('directory');
     expect(tree[1].name).toBe('README.md');
   });
 
-  it('prevents open redirects and enforces single-use OAuth state nonces', () => {
-    const state = githubService.issueOAuthState('user123', 'https://evil.example.com');
-    const consumed = githubService.consumeOAuthState(state);
-
-    expect(consumed.userId).toBe('user123');
-    // Malicious external redirect was sanitized back to `/app/repos`
-    expect(consumed.redirectTo).toBe('/app/repos');
-    // Reusing the same single-use state fails
-    expect(() => githubService.consumeOAuthState(state)).toThrow();
-  });
-
-  it('connects repositories via mocked GitHub client and isolates access strictly by userId', async () => {
+  it('connects public repositories, prevents duplicates, blocks private repos, and isolates by userId', async () => {
     const regA = await request(app).post('/api/auth/register').send({
       name: 'User A',
       email: 'usera@example.com',
@@ -89,41 +93,57 @@ describe('Phase 3 Crypto, File Filters, & Repository Isolation', () => {
       email: 'userb@example.com',
       password: 'Password123',
     });
+    expect(regA.status).toBe(201);
 
-    const userA = await User.findByIdAndUpdate(
-      regA.body.data.user.id,
-      { $set: { installationId: 555001 } },
-      { returnDocument: 'after' },
-    );
-
-    const mockGhClient = {
-      listInstallationRepositories: async () => [
-        {
-          githubId: 9001,
-          name: 'demo-repo',
-          owner: 'user-a',
-          fullName: 'user-a/demo-repo',
-        },
-      ],
-      getRepositoryDetails: async () => ({
-        githubId: 9001,
-        fullName: 'user-a/demo-repo',
-        name: 'demo-repo',
-        owner: 'user-a',
-        description: 'Sample repo',
+    const userA = await User.findById(regA.body.data.user.id);
+    const mockGh = {
+      getRepositoryDetails: async (owner, name) => ({
+        githubId: 777009,
+        fullName: `${owner}/${name}`,
+        name,
+        owner,
+        description: 'Public React + Express app',
         defaultBranch: 'main',
         language: 'TypeScript',
-        languages: ['TypeScript'],
-        isPrivate: true,
-        headCommitSha: 'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3',
+        stars: 128,
+        isPrivate: false,
+        htmlUrl: `https://github.com/${owner}/${name}`,
+        headCommitSha: 'b'.repeat(40),
       }),
     };
 
     const connected = await repositoryService.connectRepository(
       userA,
-      { githubId: 9001, fullName: 'user-a/demo-repo' },
-      mockGhClient,
+      { repoUrl: 'https://github.com/acme/public-starter' },
+      mockGh,
     );
+    expect(connected.fullName).toBe('acme/public-starter');
+    expect(connected.stars).toBe(128);
+    expect(connected.htmlUrl).toBe('https://github.com/acme/public-starter');
+
+    // Duplicate connection by same user fails with 409 CONFLICT
+    await expect(
+      repositoryService.connectRepository(
+        userA,
+        { repoUrl: 'https://github.com/acme/public-starter' },
+        mockGh,
+      ),
+    ).rejects.toThrow(/already connected/i);
+
+    // Private repositories are rejected cleanly
+    await expect(
+      repositoryService.connectRepository(
+        userA,
+        { repoUrl: 'https://github.com/acme/private-repo' },
+        {
+          getRepositoryDetails: async () => {
+            throw Object.assign(new Error('Private repositories are not supported'), {
+              statusCode: 403,
+            });
+          },
+        },
+      ),
+    ).rejects.toThrow(/private/i);
 
     // User A sees their repository
     const listA = await request(app)
@@ -144,63 +164,19 @@ describe('Phase 3 Crypto, File Filters, & Repository Isolation', () => {
     expect(delByB.status).toBe(404);
   });
 
-  it('connects any public GitHub repository by URL without GitHub App installation and blocks unauthenticated private repos', async () => {
+  it('rejects malformed URLs on POST /api/github/validate', async () => {
     const reg = await request(app).post('/api/auth/register').send({
-      name: 'Public Explorer',
-      email: 'pub@example.com',
+      name: 'Validator Dev',
+      email: 'val@example.com',
       password: 'Password123',
     });
-    const user = await User.findById(reg.body.data.user.id);
 
-    const { parseRepoInput } = await import('../src/services/github.service.js');
-    expect(parseRepoInput('https://github.com/sairamvelpurii/Git-repo-intelligence')).toEqual({
-      owner: 'sairamvelpurii',
-      repo: 'Git-repo-intelligence',
-      fullName: 'sairamvelpurii/Git-repo-intelligence',
-    });
+    const badHost = await request(app)
+      .post('/api/github/validate')
+      .set('Authorization', `Bearer ${reg.body.data.token}`)
+      .send({ url: 'https://notgithub.com/foo/bar' });
 
-    const connected = await repositoryService.connectRepository(
-      user,
-      { repoUrl: 'https://github.com/sairamvelpurii/Git-repo-intelligence' },
-      {
-        parseRepoInput,
-        getRepositoryDetails: async (instId, owner, repo) => {
-          expect(instId).toBeNull();
-          return {
-            githubId: 777009,
-            fullName: `${owner}/${repo}`,
-            name: repo,
-            owner,
-            description: 'Public code intelligence platform',
-            defaultBranch: 'main',
-            language: 'TypeScript',
-            languages: ['TypeScript', 'Python', 'JavaScript'],
-            isPrivate: false,
-            headCommitSha: 'b'.repeat(40),
-          };
-        },
-      },
-    );
-
-    expect(connected.fullName).toBe('sairamvelpurii/Git-repo-intelligence');
-    expect(connected.installationId).toBeNull();
-
-    await expect(
-      repositoryService.connectRepository(
-        user,
-        { repoUrl: 'https://github.com/acme/secret-repo' },
-        {
-          parseRepoInput,
-          getRepositoryDetails: async () => ({
-            githubId: 777010,
-            fullName: 'acme/secret-repo',
-            name: 'secret-repo',
-            owner: 'acme',
-            defaultBranch: 'main',
-            isPrivate: true,
-          }),
-        },
-      ),
-    ).rejects.toThrow(/private/i);
+    expect(badHost.status).toBe(400);
+    expect(badHost.body.error.code).toBe('VALIDATION_ERROR');
   });
 });

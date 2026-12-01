@@ -1,71 +1,148 @@
 import dotenv from 'dotenv';
 
-// Load variables from `.env` into `process.env` before reading them below.
 dotenv.config();
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
+const isTest = nodeEnv === 'test';
+
+function parseNumber(val, fallback) {
+  const parsed = Number(val);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeOrigins(rawCorsOrigin, rawFrontendUrl, devMode) {
+  const entries = [
+    ...String(rawCorsOrigin || '').split(','),
+    String(rawFrontendUrl || ''),
+  ]
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (devMode) {
+    entries.push('http://localhost:5173', 'http://127.0.0.1:5173');
+  }
+
+  return [...new Set(entries)];
+}
+
+const liveAiInTest = process.env.GITANALYZER_TEST_LIVE_AI === 'true';
+
+const defaultLlmProvider = (
+  isTest && !liveAiInTest ? 'mock' : process.env.LLM_PROVIDER || 'openrouter'
+).toLowerCase();
+
+const defaultLlmModel =
+  (defaultLlmProvider === 'openrouter' ? process.env.OPENROUTER_MODEL : '') ||
+  process.env.LLM_MODEL ||
+  (defaultLlmProvider === 'openrouter'
+    ? 'openrouter/free'
+    : defaultLlmProvider === 'groq'
+      ? 'llama-3.1-8b-instant'
+      : 'llama3.2');
+
+const defaultEmbeddingProvider = (
+  isTest && !liveAiInTest ? 'hash_fallback' : process.env.EMBEDDING_PROVIDER || 'transformers'
+).toLowerCase();
+
+const defaultQdrantUrl =
+  isTest && !liveAiInTest ? ':memory:' : process.env.QDRANT_URL || 'local';
+
+const corsOrigins = normalizeOrigins(
+  process.env.CORS_ORIGIN,
+  process.env.FRONTEND_URL,
+  !isProduction,
+);
 
 const jwtSecret =
   process.env.JWT_SECRET ||
-  (isProduction ? '' : 'dev-only-jwt-secret-change-me-before-production-32chars');
-
-const tokenEncryptionKey =
-  process.env.TOKEN_ENCRYPTION_KEY ||
-  (isProduction
-    ? ''
-    : '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
-
-// Fail fast in production if critical secrets are missing or too short.
-if (isProduction && jwtSecret.length < 32) {
-  throw new Error('JWT_SECRET must be set to at least 32 characters in production.');
-}
-if (isProduction && !/^[0-9a-f]{64}$/i.test(tokenEncryptionKey)) {
-  throw new Error(
-    'TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes) in production.',
-  );
-}
+  (isProduction ? '' : 'gitanalyzer-dev-only-jwt-secret-change-me');
 
 /**
- * Centralized Runtime Configuration
- *
- * All modules import settings from here instead of reading `process.env` directly.
- * Making the object frozen prevents accidental mutation at runtime.
+ * Validates required production environment variables so Render fails fast with clear errors
+ * instead of silently falling back to temporary local storage or insecure defaults.
  */
-const corsOriginRaw = process.env.CORS_ORIGIN || 'http://localhost:5173';
-const corsOrigins = corsOriginRaw
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+export function validateProductionConfig(env = process.env) {
+  if ((env.NODE_ENV || 'development') !== 'production') {
+    return;
+  }
 
-export const config = Object.freeze({
+  const errors = [];
+
+  if (!env.JWT_SECRET || String(env.JWT_SECRET).trim().length < 16) {
+    errors.push('JWT_SECRET must be set to a secure random string (at least 16 characters).');
+  }
+
+  if (!env.MONGODB_URI || /127\.0\.0\.1|localhost/.test(env.MONGODB_URI)) {
+    errors.push('MONGODB_URI must be set to your MongoDB Atlas connection string.');
+  }
+
+  const qdrantUrl = String(env.QDRANT_URL || '').trim();
+  if (!qdrantUrl || qdrantUrl === 'local' || qdrantUrl === ':memory:' || !/^https?:\/\//i.test(qdrantUrl)) {
+    errors.push(
+      'QDRANT_URL must point to Qdrant Cloud (https://...) in production. Local/in-memory vector storage is unsuitable on ephemeral Render disks.',
+    );
+  } else if (/^https:\/\//i.test(qdrantUrl) && !String(env.QDRANT_API_KEY || '').trim()) {
+    errors.push('QDRANT_API_KEY is required when connecting to Qdrant Cloud over HTTPS.');
+  }
+
+  const llmProvider = String(env.LLM_PROVIDER || 'openrouter').toLowerCase();
+  if (llmProvider === 'openrouter' && !String(env.OPENROUTER_API_KEY || '').trim()) {
+    errors.push('OPENROUTER_API_KEY is required in production when LLM_PROVIDER=openrouter.');
+  } else if (llmProvider === 'groq' && !String(env.GROQ_API_KEY || '').trim()) {
+    errors.push('GROQ_API_KEY is required in production when LLM_PROVIDER=groq.');
+  }
+
+  if (!String(env.CORS_ORIGIN || '').trim() && !String(env.FRONTEND_URL || '').trim()) {
+    errors.push('CORS_ORIGIN (or FRONTEND_URL) must be set to your deployed Vercel frontend URL.');
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Invalid production configuration:\n- ${errors.join('\n- ')}`);
+  }
+}
+
+if (isProduction) {
+  validateProductionConfig(process.env);
+}
+
+export const config = {
   nodeEnv,
   isProduction,
-  isTest: nodeEnv === 'test',
-  port: Number.parseInt(process.env.PORT || '3001', 10),
-  corsOrigin: corsOrigins[0] || 'http://localhost:5173',
-  corsOrigins,
-  frontendUrl: process.env.FRONTEND_URL || corsOrigins[0] || 'http://localhost:5173',
-  mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/git-analyzer',
+  isTest,
+  port: parseNumber(process.env.PORT, 3001),
+  mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/gitanalyzer',
   jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  tokenEncryptionKey,
-  logLevel: process.env.LOG_LEVEL || 'info',
-  github: Object.freeze({
-    appId: process.env.GITHUB_APP_ID || '',
-    appSlug: process.env.GITHUB_APP_SLUG || '',
-    clientId: process.env.GITHUB_CLIENT_ID || '',
-    clientSecret: process.env.GITHUB_CLIENT_SECRET || '',
-    webhookSecret: process.env.GITHUB_WEBHOOK_SECRET || '',
-    callbackUrl:
-      process.env.GITHUB_CALLBACK_URL || 'http://localhost:3001/api/github/callback',
-    privateKeyPath: process.env.GITHUB_PRIVATE_KEY_PATH || '',
-    privateKey: process.env.GITHUB_PRIVATE_KEY || '',
-  }),
-  redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
-  allowInProcessQueueFallback: process.env.ALLOW_IN_PROCESS_QUEUE_FALLBACK === 'true',
-  aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000',
-  aiInternalSecret: process.env.AI_INTERNAL_SECRET || '',
-  defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || '',
-  defaultLlmModel: process.env.DEFAULT_LLM_MODEL || '',
-});
+  corsOrigin: corsOrigins[0] || 'http://localhost:5173',
+  corsOrigins,
+  frontendUrl:
+    String(process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '') ||
+    corsOrigins[0] ||
+    'http://localhost:5173',
+  githubPublicToken: process.env.GITHUB_PUBLIC_TOKEN || '',
+  defaultLlmProvider: process.env.LLM_PROVIDER || 'openrouter',
+  defaultLlmModel: process.env.OPENROUTER_MODEL || process.env.LLM_MODEL || 'openrouter/free',
+  qdrant: {
+    url: defaultQdrantUrl,
+    apiKey: process.env.QDRANT_API_KEY || '',
+    collectionName: process.env.QDRANT_COLLECTION_NAME || 'code_embeddings',
+  },
+  ai: {
+    embeddingProvider: defaultEmbeddingProvider,
+    embeddingModel: process.env.EMBEDDING_MODEL || 'Xenova/all-MiniLM-L6-v2',
+    embeddingDimension: parseNumber(process.env.EMBEDDING_DIMENSION, 384),
+    embeddingApiUrl: process.env.EMBEDDING_API_URL || '',
+    embeddingApiKey: process.env.EMBEDDING_API_KEY || '',
+    llmProvider: defaultLlmProvider,
+    llmModel: defaultLlmModel,
+    openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
+    openrouterBaseUrl: process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
+    groqApiKey: process.env.GROQ_API_KEY || '',
+    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434',
+    llmTimeoutMs: parseNumber(process.env.LLM_TIMEOUT_MS, 60000),
+    llmTemperature:
+      process.env.LLM_TEMPERATURE !== undefined ? Number(process.env.LLM_TEMPERATURE) : 0.2,
+    llmMaxTokens: parseNumber(process.env.LLM_MAX_TOKENS, 1400),
+  },
+};

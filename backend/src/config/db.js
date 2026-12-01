@@ -3,7 +3,7 @@ import { config } from './config.js';
 import { logger } from '../utils/logger.js';
 
 /**
- * Connects Mongoose to MongoDB.
+ * Connects Mongoose to MongoDB (local MongoDB in dev or MongoDB Atlas in production).
  * Accepts an optional URI override (used by automated tests with mongodb-memory-server).
  */
 export async function connectDatabase(uriOverride) {
@@ -11,13 +11,24 @@ export async function connectDatabase(uriOverride) {
 
   mongoose.set('strictQuery', true);
 
-  await mongoose.connect(targetUri);
-  logger.info('MongoDB connected', {
-    host: mongoose.connection.host,
-    dbName: mongoose.connection.name,
-  });
-
-  return mongoose.connection;
+  try {
+    await mongoose.connect(targetUri, {
+      serverSelectionTimeoutMS: 10000,
+    });
+    logger.info('MongoDB connected', {
+      host: mongoose.connection.host,
+      dbName: mongoose.connection.name,
+    });
+    return mongoose.connection;
+  } catch (err) {
+    logger.error('Failed to connect to MongoDB', {
+      message: err.message,
+      hint: 'Verify MONGODB_URI and MongoDB Atlas Network Access settings.',
+    });
+    throw new Error(
+      `MongoDB connection failed (${err.message}). Verify MONGODB_URI and database network access.`,
+    );
+  }
 }
 
 /**

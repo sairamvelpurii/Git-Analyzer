@@ -1,190 +1,191 @@
 import { Conversation } from '../models/Conversation.js';
 import { IndexingJob } from '../models/IndexingJob.js';
 import { Message } from '../models/Message.js';
-import { PullRequest } from '../models/PullRequest.js';
 import { Repository } from '../models/Repository.js';
-import { Review } from '../models/Review.js';
 import { ApiError } from '../utils/apiError.js';
 import { ERROR_CODES } from '../utils/constants.js';
-import { detectLanguage } from '../utils/fileFilter.js';
-import * as aiService from './ai.service.js';
+import { buildFileTree, isIndexableFile, isSafeRepoPath } from '../utils/fileFilter.js';
 import * as githubService from './github.service.js';
+import { getVectorStoreClient } from './rag/vectorStoreClient.js';
 
-/**
- * Escapes regex special characters so user search queries cannot cause ReDoS.
- */
-function escapeRegex(input) {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function serializeRepository(repoDoc, extras = {}) {
+export function serializeRepository(repoDoc, extras = {}) {
   return {
     id: repoDoc._id.toString(),
+    userId: repoDoc.userId.toString(),
     githubId: repoDoc.githubId,
     fullName: repoDoc.fullName,
     name: repoDoc.name,
     owner: repoDoc.owner,
     description: repoDoc.description || '',
+    htmlUrl: repoDoc.htmlUrl || `https://github.com/${repoDoc.fullName}`,
     defaultBranch: repoDoc.defaultBranch,
-    indexedBranches: repoDoc.indexedBranches || [],
-    autoPublishPrReviews: Boolean(repoDoc.autoPublishPrReviews),
-    language: repoDoc.language,
+    language: repoDoc.language || null,
     languages: repoDoc.languages || [],
-    isPrivate: repoDoc.isPrivate,
-    installationId: repoDoc.installationId,
+    stars: Number(repoDoc.stars || 0),
+    isPrivate: Boolean(repoDoc.isPrivate),
     indexingStatus: repoDoc.indexingStatus,
-    lastIndexedAt: repoDoc.lastIndexedAt,
-    lastIndexedCommit: repoDoc.lastIndexedCommit,
-    totalFiles: repoDoc.totalFiles,
-    totalChunks: repoDoc.totalChunks,
-    connectedAt: repoDoc.connectedAt,
+    indexingError: repoDoc.indexingError || null,
+    lastIndexedAt: repoDoc.lastIndexedAt || null,
+    lastIndexedCommit: repoDoc.lastIndexedCommit || null,
+    totalFiles: repoDoc.totalFiles || 0,
+    totalChunks: repoDoc.totalChunks || 0,
+    connectedAt: repoDoc.connectedAt || repoDoc.createdAt,
+    createdAt: repoDoc.createdAt,
+    updatedAt: repoDoc.updatedAt,
     ...extras,
   };
 }
 
 /**
- * Lists repositories owned by `userId` with filtering and pagination.
+ * Lists repositories strictly owned by `userId`, with optional pagination and status/search filters.
  */
 export async function listRepositories(
   userId,
-  { page = 1, limit = 20, status, language, search } = {},
+  { page = 1, limit = 20, status, search } = {},
 ) {
   const filter = { userId };
-  if (status) filter.indexingStatus = status;
-  if (language) filter.language = new RegExp(`^${escapeRegex(language)}$`, 'i');
-  if (search) filter.fullName = new RegExp(escapeRegex(search.trim()), 'i');
+  if (status) {
+    filter.indexingStatus = status;
+  }
+  if (search) {
+    filter.fullName = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  }
 
-  const skip = (page - 1) * limit;
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 20), 50);
+  const safePage = Math.max(1, Number(page) || 1);
+  const skip = (safePage - 1) * safeLimit;
 
-  const [docs, total] = await Promise.all([
-    Repository.find(filter).sort({ connectedAt: -1 }).skip(skip).limit(limit),
+  const [repos, total] = await Promise.all([
+    Repository.find(filter).sort({ createdAt: -1 }).skip(skip).limit(safeLimit),
     Repository.countDocuments(filter),
   ]);
 
+  const repoIds = repos.map((r) => r._id);
+  const convCounts = repoIds.length
+    ? await Conversation.aggregate([
+        { $match: { userId: repos[0].userId, repositoryId: { $in: repoIds } } },
+        { $group: { _id: '$repositoryId', count: { $sum: 1 } } },
+      ])
+    : [];
+
+  const convMap = new Map(convCounts.map((item) => [item._id.toString(), item.count]));
+
   return {
-    repositories: docs.map((doc) => serializeRepository(doc)),
+    repositories: repos.map((repo) =>
+      serializeRepository(repo, {
+        conversationCount: convMap.get(repo._id.toString()) || 0,
+      }),
+    ),
     pagination: {
-      page,
-      limit,
+      page: safePage,
+      limit: safeLimit,
       total,
-      pages: Math.max(1, Math.ceil(total / limit)),
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
     },
   };
 }
 
 /**
- * Connects a GitHub repository either via the user's GitHub App installation (`githubId` provided)
- * OR directly by public GitHub URL / `owner/repo` slug (`installationId = null`).
+ * Connects a public GitHub repository to the authenticated user's workspace.
  */
 export async function connectRepository(
-  user,
-  { githubId, fullName, repoUrl, defaultBranch },
-  ghClient = githubService,
+  userOrId,
+  { repoUrl, owner: rawOwner, name: rawName, branch },
+  ghService = githubService,
 ) {
-  let targetOwner;
-  let targetRepo;
-  let installationId = null;
+  const userId = userOrId?._id || userOrId;
 
-  if (githubId && user.installationId) {
-    const accessibleRepos = await ghClient.listInstallationRepositories(user.installationId);
-    const matched = accessibleRepos.find(
-      (r) =>
-        r.githubId === githubId ||
-        (fullName && r.fullName.toLowerCase() === fullName.toLowerCase()),
-    );
+  let targetOwner = rawOwner?.trim();
+  let targetName = rawName?.trim();
 
-    if (!matched) {
-      throw new ApiError(
-        403,
-        ERROR_CODES.FORBIDDEN,
-        'Your GitHub App installation does not grant access to this repository.',
-      );
-    }
-    targetOwner = matched.owner;
-    targetRepo = matched.name;
-    installationId = user.installationId;
-  } else if (githubId && !user.installationId) {
+  if (repoUrl) {
+    const parsed = githubService.parseRepoInput(repoUrl);
+    targetOwner = parsed.owner;
+    targetName = parsed.name;
+  }
+
+  if (!targetOwner || !targetName) {
     throw new ApiError(
       400,
-      ERROR_CODES.GITHUB_NOT_CONNECTED,
-      'Please install and connect the GitHub App before adding private repositories, or paste a public repository URL.',
-    );
-  } else {
-    const parsed = (ghClient.parseRepoInput || githubService.parseRepoInput)(
-      repoUrl || fullName,
-    );
-    targetOwner = parsed.owner;
-    targetRepo = parsed.repo;
-    installationId = user.installationId || null;
-  }
-
-  const details = await ghClient.getRepositoryDetails(
-    installationId,
-    targetOwner,
-    targetRepo,
-  );
-
-  if (details.isPrivate && !installationId) {
-    throw new ApiError(
-      403,
-      ERROR_CODES.FORBIDDEN,
-      `Repository "${details.fullName}" is private. Connect the GitHub App in Settings to access private repositories.`,
+      ERROR_CODES.VALIDATION_ERROR,
+      'Provide a valid public GitHub repository URL (https://github.com/owner/repo)',
     );
   }
 
-  const existing = await Repository.findOne({
-    userId: user._id,
-    githubId: details.githubId,
+  const repoDetails = await ghService.getRepositoryDetails(targetOwner, targetName, branch);
+
+  const duplicate = await Repository.findOne({
+    userId,
+    $or: [{ githubId: repoDetails.githubId }, { fullName: repoDetails.fullName }],
   });
-  if (existing) {
+
+  if (duplicate) {
     throw new ApiError(
       409,
       ERROR_CODES.CONFLICT,
-      `Repository ${details.fullName} is already connected.`,
+      `Repository "${repoDetails.fullName}" is already connected to your workspace`,
     );
   }
 
   const created = await Repository.create({
-    userId: user._id,
-    githubId: details.githubId,
-    fullName: details.fullName,
-    name: details.name,
-    owner: details.owner,
-    description: details.description,
-    defaultBranch: defaultBranch || details.defaultBranch,
-    language: details.language,
-    languages: details.languages,
-    isPrivate: details.isPrivate,
-    installationId,
+    userId,
+    githubId: repoDetails.githubId,
+    fullName: repoDetails.fullName,
+    name: repoDetails.name,
+    owner: repoDetails.owner,
+    description: repoDetails.description || '',
+    htmlUrl: repoDetails.htmlUrl || `https://github.com/${repoDetails.fullName}`,
+    defaultBranch: branch?.trim() || repoDetails.defaultBranch || 'main',
+    language: repoDetails.language || null,
+    languages: repoDetails.language ? [repoDetails.language] : [],
+    stars: Number(repoDetails.stars ?? repoDetails.stargazersCount ?? 0),
+    isPrivate: Boolean(repoDetails.isPrivate),
     indexingStatus: 'pending',
-    lastIndexedCommit: details.headCommitSha,
   });
 
-  return serializeRepository(created, { pullRequestCount: 0, conversationCount: 0 });
+  return serializeRepository(created, { conversationCount: 0 });
 }
 
 /**
- * Fetches a single repository owned by `userId`. Never queries without `userId`.
+ * Retrieves one repository strictly owned by `userId`.
  */
-export async function getOwnedRepository(userId, repositoryId) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
+export async function getOwnedRepository(userId, repoId) {
+  const repo = await Repository.findOne({ _id: repoId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
 
-  const [pullRequestCount, conversationCount] = await Promise.all([
-    PullRequest.countDocuments({ repositoryId: repo._id, userId }),
+  const [conversationCount, latestJob] = await Promise.all([
     Conversation.countDocuments({ repositoryId: repo._id, userId }),
+    IndexingJob.findOne({ repositoryId: repo._id, userId }).sort({ createdAt: -1 }),
   ]);
 
-  return serializeRepository(repo, { pullRequestCount, conversationCount });
+  return serializeRepository(repo, {
+    conversationCount,
+    latestIndexingJob: latestJob
+      ? {
+          id: latestJob._id.toString(),
+          status: latestJob.status,
+          stage: latestJob.stage,
+          progress: latestJob.progress,
+          error: latestJob.error || null,
+          createdAt: latestJob.createdAt,
+          completedAt: latestJob.completedAt || null,
+        }
+      : null,
+  });
 }
 
 /**
- * Disconnects a repository and performs cascade cleanup across MongoDB + Qdrant.
+ * Deletes an owned repository, its conversations/messages, indexing jobs, and vector embeddings.
  */
-export async function disconnectRepository(userId, repositoryId, purgeVectorsFn) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
+export async function disconnectRepository(
+  userId,
+  repoId,
+  deleteVectorsFn = (id) =>
+    getVectorStoreClient().deleteRepositoryVectors(id.toString(), userId.toString()),
+) {
+  const repo = await Repository.findOne({ _id: repoId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
@@ -193,189 +194,89 @@ export async function disconnectRepository(userId, repositoryId, purgeVectorsFn)
   const conversationIds = conversations.map((c) => c._id);
 
   await Promise.all([
-    conversationIds.length > 0
-      ? Message.deleteMany({ conversationId: { $in: conversationIds } })
-      : Promise.resolve(),
+    Message.deleteMany({ conversationId: { $in: conversationIds } }),
     Conversation.deleteMany({ repositoryId: repo._id, userId }),
     IndexingJob.deleteMany({ repositoryId: repo._id, userId }),
-    Review.deleteMany({ repositoryId: repo._id, userId }),
-    PullRequest.deleteMany({ repositoryId: repo._id, userId }),
     Repository.deleteOne({ _id: repo._id, userId }),
+    Promise.resolve(deleteVectorsFn ? deleteVectorsFn(repo._id.toString()) : null).catch(() => null),
   ]);
 
-  let vectorsRemoved = false;
-  if (typeof purgeVectorsFn === 'function') {
-    vectorsRemoved = await purgeVectorsFn(repo._id.toString());
-  }
-
-  return {
-    deletedRepositoryId: repo._id.toString(),
-    vectorsRemoved,
-  };
+  return { deleted: true, id: repoId };
 }
 
 /**
- * Retrieves repository file tree from GitHub after verifying ownership.
+ * Fetches indexable repository file tree from GitHub.
  */
 export async function getRepositoryFiles(
   userId,
-  repositoryId,
+  repoId,
   { branch } = {},
-  ghClient = githubService,
+  ghService = githubService,
 ) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  const repo = await Repository.findOne({ _id: repoId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
 
-  return ghClient.getRepositoryTree(
-    repo.installationId,
+  const targetBranch = branch?.trim() || repo.defaultBranch || 'main';
+  const { commitSha, tree, truncated } = await ghService.getRepositoryTree(
     repo.owner,
     repo.name,
-    branch || repo.defaultBranch,
+    targetBranch,
   );
+
+  const indexableFiles = tree.filter((item) => isIndexableFile(item.path, item.size));
+
+  return {
+    branch: targetBranch,
+    commitSha,
+    truncated,
+    totalFiles: indexableFiles.length,
+    tree: buildFileTree(indexableFiles),
+  };
 }
 
 /**
- * Reads a single repository file from GitHub after verifying ownership.
+ * Fetches decoded UTF-8 content of a single file inside an owned repository.
  */
 export async function getRepositoryFileContent(
   userId,
-  repositoryId,
+  repoId,
   filePath,
   { branch } = {},
-  ghClient = githubService,
+  ghService = githubService,
 ) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
+  if (!isSafeRepoPath(filePath)) {
+    throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'Invalid file path');
+  }
+
+  const repo = await Repository.findOne({ _id: repoId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
 
-  const file = await ghClient.getFileContent(
-    repo.installationId,
-    repo.owner,
-    repo.name,
-    filePath,
-    branch || repo.defaultBranch,
-  );
+  const targetBranch = branch?.trim() || repo.defaultBranch || 'main';
+  const fileRes = await ghService.getFileContent(repo.owner, repo.name, filePath, targetBranch);
+  const content = typeof fileRes === 'string' ? fileRes : fileRes?.content || '';
 
   return {
-    ...file,
-    language: detectLanguage(file.path) || 'text',
+    path: filePath,
+    branch: targetBranch,
+    content,
   };
 }
 
 /**
- * Lists GitHub branches + indexed branch badges for a repository owned by `userId`.
+ * Updates editable repository preferences (`defaultBranch`) owned by `userId`.
  */
-export async function getRepositoryBranches(
-  userId,
-  repositoryId,
-  ghClient = githubService,
-) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
-  if (!repo) {
-    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
-  }
-
-  const indexedSet = new Set(repo.indexedBranches || []);
-  if (repo.indexingStatus === 'completed' && indexedSet.size === 0) {
-    indexedSet.add(repo.defaultBranch);
-  }
-
-  let remoteBranches = [];
-  if (ghClient?.isGitHubAppConfigured?.() !== false && typeof ghClient?.listBranches === 'function') {
-    try {
-      remoteBranches = await ghClient.listBranches(
-        repo.installationId,
-        repo.owner,
-        repo.name,
-      );
-    } catch {
-      remoteBranches = [];
-    }
-  }
-
-  const byName = new Map();
-  for (const rb of remoteBranches) {
-    byName.set(rb.name, {
-      name: rb.name,
-      commitSha: rb.commitSha || '',
-      isProtected: Boolean(rb.isProtected),
-      isDefault: rb.name === repo.defaultBranch,
-      isIndexed: indexedSet.has(rb.name),
-    });
-  }
-
-  for (const name of [repo.defaultBranch, ...indexedSet]) {
-    if (name && !byName.has(name)) {
-      byName.set(name, {
-        name,
-        commitSha: name === repo.defaultBranch ? repo.lastIndexedCommit || '' : '',
-        isProtected: name === repo.defaultBranch,
-        isDefault: name === repo.defaultBranch,
-        isIndexed: indexedSet.has(name),
-      });
-    }
-  }
-
-  const branches = [...byName.values()].sort((a, b) => {
-    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
-    if (a.isIndexed !== b.isIndexed) return a.isIndexed ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
-
-  return {
-    repositoryId: repo._id.toString(),
-    defaultBranch: repo.defaultBranch,
-    indexedBranches: [...indexedSet],
-    branches,
-  };
-}
-
-/**
- * Searches AST-extracted functions/classes in Qdrant after verifying repository ownership.
- */
-export async function searchRepositorySymbols(
-  userId,
-  repositoryId,
-  { query = '', branch, language, chunkType, limit = 50 } = {},
-  aiClient = aiService,
-) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
-  if (!repo) {
-    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
-  }
-
-  return aiClient.searchSymbols({
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    query,
-    branch,
-    language,
-    chunkType,
-    limit,
-  });
-}
-
-/**
- * Updates per-repository preferences (`autoPublishPrReviews`, `defaultBranch`) owned by `userId`.
- */
-export async function updateRepositorySettings(
-  userId,
-  repositoryId,
-  { autoPublishPrReviews, defaultBranch } = {},
-) {
+export async function updateRepositorySettings(userId, repoId, { defaultBranch } = {}) {
   const updates = {};
-  if (typeof autoPublishPrReviews === 'boolean') {
-    updates.autoPublishPrReviews = autoPublishPrReviews;
-  }
   if (typeof defaultBranch === 'string' && defaultBranch.trim()) {
     updates.defaultBranch = defaultBranch.trim();
   }
 
   const repo = await Repository.findOneAndUpdate(
-    { _id: repositoryId, userId },
+    { _id: repoId, userId },
     { $set: updates },
     { returnDocument: 'after' },
   );
@@ -384,25 +285,4 @@ export async function updateRepositorySettings(
   }
 
   return serializeRepository(repo);
-}
-
-/**
- * Retrieves structural module/symbol/directory insights from Qdrant after verifying ownership.
- */
-export async function getRepositoryInsights(
-  userId,
-  repositoryId,
-  { branch } = {},
-  aiClient = aiService,
-) {
-  const repo = await Repository.findOne({ _id: repositoryId, userId });
-  if (!repo) {
-    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
-  }
-
-  return aiClient.getRepositoryInsights({
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    branch: branch || null,
-  });
 }

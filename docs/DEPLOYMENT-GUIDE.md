@@ -1,145 +1,187 @@
-# Deployment Guide — Git-Analyzer
+# GitAnalyzer – Beginner-Friendly Production Deployment Guide
 
-**Last Updated:** 2026-11-27  
-**See Also:** [DEPLOYMENT-ARCHITECTURE.md](DEPLOYMENT-ARCHITECTURE.md), [OPERATIONS-GUIDE.md](OPERATIONS-GUIDE.md), [13-DEPLOYMENT-GUIDE.md](13-DEPLOYMENT-GUIDE.md) (detailed local Docker Compose & hybrid dev walkthrough).
+This guide walks you step by step through deploying **GitAnalyzer – AI-Powered GitHub Repository Assistant** completely **without Docker**, using free-tier cloud services:
 
-This guide provides exact, step-by-step instructions for deploying `Git-Analyzer` across free/low-cost cloud providers (**Vercel**, **Render / Railway / Fly.io**, **MongoDB Atlas**, **Qdrant Cloud**, and **OpenRouter / Groq**) as well as self-hosted **Docker Compose**.
-
----
-
-## Option 1: Cloud Deployment (Vercel + Render/Railway + Atlas + Qdrant Cloud)
-
-### Step 1: Provision Databases & LLM Key
-
-1. **MongoDB Atlas (M0 Free Tier, \$0):**
-   - Create a free M0 cluster at [cloud.mongodb.com](https://cloud.mongodb.com).
-   - Create a database user with read/write permissions and copy your `mongodb+srv://...` connection string.
-   - Under **Network Access**, allow access from your backend host outbound IPs (for dynamic PaaS IPs such as Render/Railway free tiers, allow `0.0.0.0/0` with a strong database password).
-2. **Qdrant Cloud (Free Tier, \$0 — 1 GB RAM / 4 GB Disk):**
-   - Create a Free cluster at [cloud.qdrant.io](https://cloud.qdrant.io).
-   - Copy the HTTPS cluster URL (`https://<cluster-id>.cloud.qdrant.io:6333`) and generate an API key (`QDRANT_API_KEY`).
-   - *Note:* Do not use `QDRANT_URL=local` in cloud PaaS containers (ephemeral disks wipe vectors on spin-down).
-3. **LLM API Key (Required for Cloud — Local Ollama Cannot Serve Cloud Hosts Directly):**
-   - **OpenRouter:** Create an API key at [openrouter.ai](https://openrouter.ai) (`OPENROUTER_API_KEY`). Use `LLM_PROVIDER=openrouter`, `LLM_MODEL=openrouter/free`. *(Free accounts get 50 req/day; \$10+ all-time top-up increases free-model quota to 1,000 req/day.)*
-   - **Or Groq:** Create a key at [console.groq.com](https://console.groq.com) (`GROQ_API_KEY`), set `LLM_PROVIDER=groq`, and pick a currently active Groq model (e.g., `openai/gpt-oss-20b`).
-4. **(Optional) Upstash Redis (Free Tier, \$0):**
-   - Create a Redis database at [console.upstash.com](https://console.upstash.com) and copy its `rediss://...` URL, **OR** set `ALLOW_IN_PROCESS_QUEUE_FALLBACK=true` on the Backend for single-instance demos without Redis.
-5. **(Recommended) Read-Only GitHub Token for Public Repos:**
-   - Generate a fine-grained or classic read-only `public_repo` GitHub token (`GITHUB_PUBLIC_TOKEN`) so shared PaaS outbound IPs are not blocked by GitHub's `60 req/hr` unauthenticated limit.
+- **Frontend:** Vercel (`frontend/`)
+- **Backend API & RAG Engine:** Render (`backend/`)
+- **Application Database:** MongoDB Atlas
+- **Vector Database:** Qdrant Cloud
+- **LLM Provider:** OpenRouter
 
 ---
 
-### Step 2: Generate Strong Security Secrets
+## Local Development (No Docker Required)
 
-Run locally in PowerShell or bash (generate separate random values for each):
+Before deploying to the cloud, verify the app locally using standard Node.js commands:
+
+1. **Install & configure backend:**
+   ```bash
+   cd backend
+   npm install
+   cp .env.example .env
+   ```
+   Open `backend/.env` and set:
+   - `MONGODB_URI`: your local MongoDB URI or MongoDB Atlas string
+   - `OPENROUTER_API_KEY`: your OpenRouter key
+   - `QDRANT_URL=local` (stores embeddings in `.qdrant_local.json` locally)
+
+2. **Start backend (`http://localhost:3001`):**
+   ```bash
+   npm run dev
+   ```
+
+3. **Install & start frontend (`http://localhost:5173`):**
+   ```bash
+   cd ../frontend
+   npm install
+   cp .env.example .env
+   npm run dev
+   ```
+
+---
+
+## Step 1: Prepare External Services
+
+### 1A. Create a MongoDB Atlas Database (Free M0 Tier)
+1. Sign up at [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) and click **Create** -> choose the **M0 Free** shared cluster.
+2. Under **Security -> Database Access**, create a database user with a strong password (`Read and write to any database`).
+3. Under **Security -> Network Access**, click **Add IP Address**. Since Render's outbound IPs can rotate on free/starter instances, add `0.0.0.0/0` (or your dedicated Render static outbound IPs if using a paid plan).
+4. Click **Connect -> Drivers -> Node.js** and copy your connection string:
+   ```text
+   mongodb+srv://<username>:<password>@<cluster-host>.mongodb.net/gitanalyzer?retryWrites=true&w=majority
+   ```
+   *(Replace `<username>` and `<password>` with your database user credentials.)*
+
+### 1B. Create a Qdrant Cloud Cluster (Free 1 GB Tier)
+> Why not local vector files in production? Render's filesystem is **ephemeral**—any local file is deleted when the server restarts or redeploys. Qdrant Cloud ensures your indexed repository embeddings persist permanently.
+
+1. Sign up at [Qdrant Cloud](https://cloud.qdrant.io/) and create a **Free Tier** cluster.
+2. Copy the **Cluster URL** (for example: `https://xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.us-east4-0.gcp.cloud.qdrant.io:6333`).
+3. Generate and copy an **API Key** under **Data Access Control**.
+
+### 1C. Obtain an OpenRouter API Key
+1. Sign in at [OpenRouter](https://openrouter.ai/) and create a key under **Keys**.
+2. Keep `OPENROUTER_MODEL=openrouter/free` to automatically route to available zero-cost models, or pick any free model listed on OpenRouter.
+
+*(Optional)* Create a classic GitHub Personal Access Token (`public_repo` read-only or zero-scope token) at GitHub -> Settings -> Developer settings to set `GITHUB_PUBLIC_TOKEN`. This raises GitHub's public REST API limit from 60 requests/hour to 5,000 requests/hour.
+
+---
+
+## Step 2: Push the Project to GitHub
+
+Make sure all changes are committed on your deployment branch (e.g. `main` or `gitmind-mvp`) and pushed to GitHub so both Render and Vercel can pull it:
 
 ```bash
-openssl rand -hex 32
+git status
+git add .
+git commit -m "Prepare GitAnalyzer for Vercel and Render deployment"
+git push origin <your-branch-name>
 ```
 
-Generate three distinct 64-character hex secrets:
-1. `JWT_SECRET`
-2. `TOKEN_ENCRYPTION_KEY` (must be **exact 64 hex chars / 32 bytes**)
-3. `AI_INTERNAL_SECRET` (shared identically between Backend and AI Service)
+Never commit `backend/.env` or `frontend/.env` (they are ignored by `.gitignore`).
 
 ---
 
-### Step 3: Deploy AI Service (`ai-service/`)
+## Step 3: Deploy Backend to Render
 
-> **RAM Warning:** Empirical measurements show `fastembed` (`all-MiniLM-L6-v2`) peaks at ~`293 MB` WorkingSet / ~`525 MB` OS commit during embedding batches. Use a **>= 1 GB RAM** container (e.g., Railway Hobby or Fly.io 1 GB VM) for large repositories; 512 MB free containers (Render Free) only work safely on small repos or with `EMBEDDING_PROVIDER=hash_fallback` (for synthetic tests only).
-
-1. Connect the GitHub repo in **Render**, **Railway**, or **Fly.io** (or import root `render.yaml` in Render Blueprints).
-2. Configure:
-   - **Root Directory:** `ai-service`
-   - **Build Command:** `pip install --no-cache-dir -r requirements.txt`
-   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-   - **Health Check Path:** `/health`
-3. Set environment variables:
-   - `AI_INTERNAL_SECRET` = `<your-generated-internal-secret>`
-   - `QDRANT_URL` = `https://<cluster-id>.cloud.qdrant.io:6333`
-   - `QDRANT_API_KEY` = `<your-qdrant-api-key>`
-   - `QDRANT_COLLECTION_NAME` = `code_embeddings`
-   - `EMBEDDING_PROVIDER` = `fastembed`
-   - `EMBEDDING_MODEL` = `sentence-transformers/all-MiniLM-L6-v2`
-   - `EMBEDDING_DIMENSION` = `384`
-   - `LLM_PROVIDER` = `openrouter`
-   - `LLM_MODEL` = `openrouter/free`
-   - `OPENROUTER_API_KEY` = `<your-openrouter-key>`
-4. Wait for deploy and verify `GET https://<ai-service-domain>/health` returns `"qdrant_connected": true`.
-
----
-
-### Step 4: Deploy Backend (`backend/`)
-
-1. Create a Web Service on **Render** (Free for demo; Starter \$7/mo for always-on webhooks) or **Railway**:
+1. Log in to [Render](https://render.com/) and click **New + -> Web Service**.
+2. Connect your GitHub repository and select your deployment branch.
+3. Configure the service settings:
+   - **Name:** `gitanalyzer-api` (or any unique name)
    - **Root Directory:** `backend`
-   - **Build Command:** `npm ci --omit=dev`
+   - **Runtime:** `Node`
+   - **Build Command:** `npm install`
    - **Start Command:** `npm start`
-   - **Health Check Path:** `/api/health`
-2. Set environment variables:
-   - `NODE_ENV` = `production`
-   - `PORT` = `3001` (or platform `$PORT`)
-   - `MONGODB_URI` = `<atlas-mongodb-srv-uri>`
-   - `JWT_SECRET` = `<generated-jwt-secret>`
-   - `JWT_EXPIRES_IN` = `7d`
-   - `TOKEN_ENCRYPTION_KEY` = `<generated-64-hex-key>`
-   - `AI_SERVICE_URL` = `https://<ai-service-domain>`
-   - `AI_INTERNAL_SECRET` = `<exact-same-internal-secret>`
-   - `ALLOW_IN_PROCESS_QUEUE_FALLBACK` = `true` *(set `false` if providing `REDIS_URL`)*
-   - `GITHUB_PUBLIC_TOKEN` = `<optional-readonly-pat>`
-   - `CORS_ORIGIN` = `https://<your-vercel-app>.vercel.app` *(update right after Vercel deploy)*
-   - `FRONTEND_URL` = `https://<your-vercel-app>.vercel.app`
-3. Verify `GET https://<backend-domain>/api/health` returns `"database": "connected"`.
+   - **Instance Type:** Free (512 MB RAM) or Starter
+4. Add **Environment Variables** in Render:
+   | Key | Value |
+   |---|---|
+   | `NODE_ENV` | `production` |
+   | `JWT_SECRET` | Random 32+ character secret string |
+   | `MONGODB_URI` | Your MongoDB Atlas `mongodb+srv://...` URI |
+   | `QDRANT_URL` | Your Qdrant Cloud URL (`https://...:6333`) |
+   | `QDRANT_API_KEY` | Your Qdrant Cloud API key |
+   | `QDRANT_COLLECTION_NAME` | `code_embeddings` |
+   | `EMBEDDING_PROVIDER` | `transformers` |
+   | `EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` |
+   | `EMBEDDING_DIMENSION` | `384` |
+   | `LLM_PROVIDER` | `openrouter` |
+   | `OPENROUTER_MODEL` | `openrouter/free` |
+   | `OPENROUTER_API_KEY` | Your OpenRouter API key |
+   | `CORS_ORIGIN` | Temporary placeholder `http://localhost:5173` (update in Step 5 after Vercel deploy) |
+   | `GITHUB_PUBLIC_TOKEN` | *(Optional)* Your GitHub token |
+5. Under **Advanced -> Health Check Path**, set:
+   ```text
+   /api/health
+   ```
+6. Click **Create Web Service** and wait for the build to go live.
+7. Verify your backend URL by visiting:
+   ```text
+   https://<your-render-service>.onrender.com/api/health
+   ```
+   You should see JSON with `"database": "connected"` and `"vectorStoreOk": true`.
 
 ---
 
-### Step 5: Deploy Frontend (`frontend/`) on Vercel
+## Step 4: Deploy Frontend to Vercel
 
-1. Import the GitHub repository in [vercel.com](https://vercel.com).
-2. Configure:
-   - **Framework Preset:** `Vite`
+1. Log in to [Vercel](https://vercel.com/) and click **Add New -> Project**.
+2. Import the same GitHub repository.
+3. Configure the build settings:
    - **Root Directory:** `frontend`
+   - **Framework Preset:** `Vite`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
-   - `frontend/vercel.json` is already included to rewrite SPA routes (`/* -> /index.html`).
-3. Set Environment Variable:
-   - `VITE_API_URL` = `https://<backend-domain>/api`
-4. Deploy and copy your `https://<your-vercel-app>.vercel.app` URL.
-5. **Update Backend `CORS_ORIGIN` and `FRONTEND_URL`** (and AI Service `OPENROUTER_APP_URL`) with the exact Vercel URL, then redeploy/restart Backend.
+4. Add the **Environment Variable**:
+   - **Name:** `VITE_API_BASE_URL`
+   - **Value:** `https://<your-render-service>.onrender.com/api`
+   *(Never add `OPENROUTER_API_KEY`, `JWT_SECRET`, or `MONGODB_URI` to Vercel!)*
+5. `frontend/vercel.json` is already configured to rewrite nested routes (`/app`, `/app/repos/:id`, `/app/chat`) back to `/index.html` so browser refreshes never return 404.
+6. Click **Deploy** and copy your live Vercel URL (e.g., `https://gitanalyzer-ui.vercel.app`).
 
 ---
 
-### Step 6: (Optional) Configure GitHub App for Private Repos & Webhooks
+## Step 5: Connect Frontend and Backend
 
-1. On GitHub, go to **Settings -> Developer settings -> GitHub Apps -> New GitHub App**.
-2. Set:
-   - **Homepage URL:** `https://<your-vercel-app>.vercel.app`
-   - **Callback URL:** `https://<backend-domain>/api/github/callback`
-   - **Setup URL:** `https://<backend-domain>/api/github/callback`
-   - **Webhook URL:** `https://<backend-domain>/api/webhooks/github`
-   - **Webhook Secret:** `<generated-webhook-secret>`
-3. Grant **Repository permissions**: `Contents: Read-only`, `Metadata: Read-only`, `Pull requests: Read & write` (or Read-only if disabling GitHub comment publishing). Subscribe to `Pull request` and `Push` events.
-4. Set `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CALLBACK_URL`, and `GITHUB_PRIVATE_KEY` (with `\n` newlines) in Backend env vars.
+1. Go back to your **Render Dashboard -> gitanalyzer-api -> Environment**.
+2. Update `CORS_ORIGIN` and `FRONTEND_URL` to your exact Vercel URL (without trailing slash):
+   ```text
+   https://gitanalyzer-ui.vercel.app
+   ```
+3. Save changes and let Render restart cleanly.
+4. Open your Vercel URL in the browser, open DevTools -> Network tab, and verify registration/login requests go to `https://<your-render-service>.onrender.com/api/auth/...` with `200`/`201` responses.
 
----
-
-## Option 2: Self-Hosted Full Stack via Docker Compose
-
-See [13-DEPLOYMENT-GUIDE.md](13-DEPLOYMENT-GUIDE.md) for the full Docker Compose guide (`docker/docker-compose.yml` + Nginx reverse proxy + local Ollama + Redis + Qdrant + MongoDB).
-
-```bash
-cp .env.example .env
-# Edit .env with strong JWT_SECRET, TOKEN_ENCRYPTION_KEY, AI_INTERNAL_SECRET, etc.
-docker compose -f docker/docker-compose.yml up --build -d
-```
+### Troubleshooting CORS Errors
+- Check that `CORS_ORIGIN` in Render matches your exact Vercel origin (`https://...vercel.app`, no trailing `/`).
+- If you also use Vercel Preview URLs, separate multiple origins by commas in `CORS_ORIGIN`.
+- Wait ~30 seconds if Render's free instance is waking from sleep; free-tier cold starts can briefly look like network timeouts before the backend finishes booting.
 
 ---
 
-## Post-Deployment Verification Checklist
+## Step 6: Test the Deployed Application End to End
 
-1. Visit `https://<vercel-app>/` -> confirm landing page loads with 0 console errors.
-2. Refresh `https://<vercel-app>/login` -> confirm `vercel.json` SPA rewrite serves 200 OK (not 404).
-3. Register a new test account -> confirm `201 Created` in Network tab (MongoDB Atlas write).
-4. Paste `https://github.com/sindresorhus/is` in **Connect Repository** -> monitor indexing until `completed`.
-5. Ask a question in **AI Chat** -> confirm streamed response, grounded file/line citations, and click a citation to open **File Explorer** at the highlighted line range.
-6. Open **Pull Requests**, sync PRs, click **Analyze PR**, and verify structured review findings and `.md` export.
+Walk through this complete 10-step checklist on your live URL:
+
+1. Open **GitAnalyzer** at your Vercel URL and create an account.
+2. Enter a public GitHub repository URL (e.g. `https://github.com/expressjs/cors`).
+3. Click **Preview Info** to verify repository metadata (stars, language, default branch).
+4. Click **Connect & Index Repository** to start indexing.
+5. Wait for the progress card / status badge to reach **Completed** (`indexed`).
+6. Open **Ask AI About Code** and ask a question (e.g. *"How does cors handle allowed origins and OPTIONS preflight requests?"*).
+7. Confirm the AI returns a clear, structured explanation grounded in the repo's code.
+8. Verify **Retrieved Code Sources** show real file paths, line ranges (`#L...-L...`), expandable code snippets, and clickable GitHub links.
+9. Refresh the browser page (`F5`) on `/app/repos/:id/chat` and confirm SPA routing works without 404 and conversation history reloads from MongoDB Atlas.
+10. Trigger a manual restart of the Render service, refresh again, and ask another question to verify both MongoDB Atlas and Qdrant Cloud persistence survive restarts.
+
+---
+
+## Common Deployment Errors & Solutions
+
+| Error | Cause | Fix |
+|---|---|---|
+| `QDRANT_URL must point to Qdrant Cloud in production` | Backend started with `NODE_ENV=production` and `QDRANT_URL=local` | Set `QDRANT_URL=https://...` and `QDRANT_API_KEY` from Qdrant Cloud |
+| `MongoDB connection failed` | Wrong password, unencoded special chars, or Atlas IP block | Allow `0.0.0.0/0` in Atlas Network Access and URL-encode special password characters |
+| `404 NOT_FOUND` on page refresh in Vercel | Missing SPA rewrite rules | Ensure Root Directory is `frontend` so `frontend/vercel.json` is picked up |
+| `CORS policy blocked request` | `CORS_ORIGIN` missing Vercel URL | Set `CORS_ORIGIN=https://your-app.vercel.app` in Render |
+| Render out-of-memory during indexing large repos | Free tier 512 MB RAM limit exceeded by ONNX model + large repo | Keep `MAX_FILES_PER_INDEX_RUN=150` (already built-in), or switch `EMBEDDING_PROVIDER=openai_compatible` on paid/external embedding APIs |
+| `GitHub public API rate limit reached` | Shared Render IP hit unauthenticated 60 req/hr limit | Add `GITHUB_PUBLIC_TOKEN` in Render env vars |
