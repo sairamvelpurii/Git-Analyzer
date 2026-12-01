@@ -1,35 +1,26 @@
 import { apiRequest } from './apiClient';
+import type { ValidatedGitHubRepo } from '@/types';
 
-export interface GitHubRepoItem {
-  githubId: number;
-  name: string;
-  owner: string;
-  fullName: string;
-  description: string;
-  defaultBranch: string;
-  language: string | null;
-  isPrivate: boolean;
-  installationId: number;
-  htmlUrl: string;
-  alreadyConnected: boolean;
-  connectedRepoId: string | null;
-}
-
-/**
- * GitHub Integration API Service (`/api/github/*`)
- */
 export const githubService = {
-  async getInstallUrl(redirectTo = '/app/repos') {
-    const res = await apiRequest<{ installUrl: string }>(
-      `/github/install?redirectTo=${encodeURIComponent(redirectTo)}`,
-    );
-    return res.data.installUrl;
+  /**
+   * Validates a public GitHub URL and returns its metadata (stars, language, description, branch).
+   */
+  async validatePublicRepo(url: string): Promise<ValidatedGitHubRepo> {
+    const res = await apiRequest<ValidatedGitHubRepo>('/github/validate', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+    return res.data;
   },
 
-  async listAccessibleRepositories() {
-    const res = await apiRequest<{ repositories: GitHubRepoItem[] }>(
-      '/github/repositories',
+  /**
+   * Fetches public GitHub repository metadata using GET /api/github/repository.
+   */
+  async fetchPublicRepo(url: string): Promise<ValidatedGitHubRepo> {
+    const encoded = encodeURIComponent(url.trim());
+    const res = await apiRequest<{ repository: ValidatedGitHubRepo }>(
+      `/github/repository?url=${encoded}`,
     );
-    return res.data.repositories;
+    return res.data.repository;
   },
 };

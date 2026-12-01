@@ -1,21 +1,21 @@
 import app from './app.js';
 import { config } from './config/config.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
-import { closeQueues } from './services/queue.service.js';
 import { logger } from './utils/logger.js';
-import { startWorkersIfAvailable, stopWorkers } from './workers/index.js';
 
 let server;
 
 async function startServer() {
   try {
     await connectDatabase();
-    await startWorkersIfAvailable();
 
-    server = app.listen(config.port, () => {
-      logger.info('Backend server listening', {
+    server = app.listen(config.port, '0.0.0.0', () => {
+      logger.info('GitAnalyzer backend server listening', {
+        host: '0.0.0.0',
         port: config.port,
         env: config.nodeEnv,
+        vectorStore: config.qdrant.url === 'local' ? 'local' : 'qdrant',
+        llmProvider: config.ai.llmProvider,
       });
     });
   } catch (err) {
@@ -29,8 +29,6 @@ async function shutdown(signal) {
   if (server) {
     await new Promise((resolve) => server.close(resolve));
   }
-  await stopWorkers();
-  await closeQueues();
   await disconnectDatabase();
   process.exit(0);
 }

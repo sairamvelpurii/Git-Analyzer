@@ -1,8 +1,8 @@
 {
-  "name": "git-analyzer-frontend",
+  "name": "gitanalyzer-frontend",
   "private": true,
   "version": "0.1.0",
-  "description": "React + TypeScript SPA for AI Codebase & Pull Request Analyzer",
+  "description": "GitAnalyzer – AI-Powered GitHub Repository Assistant built with React, TypeScript, Express RAG, and Qdrant",
   "type": "module",
   "scripts": {
     "dev": "vite",

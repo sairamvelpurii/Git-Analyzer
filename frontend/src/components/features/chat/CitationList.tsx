@@ -1,85 +1,106 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { FileCode2, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Citation } from '@/types';
-import { CodeBlock } from '@/components/ui';
+import { Badge, CodeBlock } from '@/components/ui';
 
 export interface CitationListProps {
   citations: Citation[];
-  repositoryId: string;
+  repositoryFullName?: string;
+  defaultBranch?: string;
 }
 
-/**
- * CitationList Component
- *
- * Displays verifiable source citations returned by the RAG pipeline.
- * Clicking a citation pill expands the exact retrieved code snippet inline,
- * or navigates directly to File Explorer highlighted at `startLine..endLine`.
- */
 export const CitationList: React.FC<CitationListProps> = ({
   citations,
-  repositoryId,
+  repositoryFullName,
+  defaultBranch = 'main',
 }) => {
-  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
-  if (citations.length === 0) return null;
+  if (!citations || citations.length === 0) return null;
 
   return (
-    <div className="pt-3 border-t border-[var(--ga-hairline)] space-y-2.5">
-      <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-quiet">
-        Sources & Line References ({citations.length})
-      </p>
+    <div className="pt-2 space-y-2">
+      <div className="flex items-center gap-2">
+        <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-quiet">
+          Retrieved Code Sources ({citations.length})
+        </span>
+      </div>
 
-      <div className="flex flex-wrap gap-2">
-        {citations.map((citation, idx) => {
-          const isOpen = expandedIdx === idx;
+      <div className="space-y-2">
+        {citations.map((c, idx) => {
+          const isOpen = expandedIndex === idx;
+          const githubLink =
+            c.githubUrl ||
+            (repositoryFullName
+              ? `https://github.com/${repositoryFullName}/blob/${encodeURIComponent(
+                  defaultBranch,
+                )}/${c.filePath}#L${c.startLine}-L${c.endLine}`
+              : null);
+
           return (
-            <div key={`${citation.filePath}-${citation.startLine}-${idx}`} className="flex items-center">
-              <button
-                type="button"
-                onClick={() => setExpandedIdx(isOpen ? null : idx)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-primary-50 border border-primary-200 text-primary-700 font-mono text-xs rounded-l-[2px] hover:bg-primary-200/40 transition-colors cursor-pointer"
-              >
-                <FileCode2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {citation.filePath}:{citation.startLine}–{citation.endLine}
-                </span>
-                {typeof citation.score === 'number' && (
-                  <span className="text-[10px] opacity-75">
-                    ({Math.round(citation.score * 100)}%)
+            <div
+              key={`${c.filePath}:${c.startLine}-${c.endLine}:${idx}`}
+              className="border border-[var(--ga-hairline)] bg-paper rounded-[2px] overflow-hidden"
+            >
+              <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExpandedIndex(isOpen ? null : idx)}
+                  className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer group"
+                >
+                  <FileCode2 className="h-3.5 w-3.5 text-primary-600 shrink-0" />
+                  <span className="font-mono text-xs text-ink font-medium truncate group-hover:text-primary-700">
+                    {c.filePath}
                   </span>
-                )}
-                {isOpen ? (
-                  <ChevronUp className="h-3 w-3" />
-                ) : (
-                  <ChevronDown className="h-3 w-3" />
-                )}
-              </button>
+                  <span className="font-mono text-[11px] text-primary-700 shrink-0">
+                    #L{c.startLine}-L{c.endLine}
+                  </span>
+                  {c.symbolName && (
+                    <Badge variant="neutral" className="hidden sm:inline-flex">
+                      {c.symbolName}
+                    </Badge>
+                  )}
+                  {isOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5 text-quiet ml-1 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 text-quiet ml-1 shrink-0" />
+                  )}
+                </button>
 
-              <Link
-                to={`/app/repos/${repositoryId}/files?path=${encodeURIComponent(citation.filePath)}&start=${citation.startLine}&end=${citation.endLine}`}
-                title="Open in File Explorer"
-                aria-label={`Open ${citation.filePath} lines ${citation.startLine}-${citation.endLine} in File Explorer`}
-                className="inline-flex items-center justify-center h-[26px] px-2 bg-surface border border-l-0 border-primary-200 text-primary-700 hover:bg-primary-600 hover:text-surface rounded-r-[2px] transition-colors"
-              >
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </Link>
+                <div className="flex items-center gap-2 shrink-0">
+                  {typeof c.score === 'number' && (
+                    <span className="font-mono text-[11px] text-quiet">
+                      {Math.round(c.score * 100)}% match
+                    </span>
+                  )}
+                  {githubLink && (
+                    <a
+                      href={githubLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-primary-700 hover:text-primary-900 underline underline-offset-2"
+                    >
+                      GitHub
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {isOpen && c.snippet && (
+                <div className="border-t border-[var(--ga-hairline)] bg-surface">
+                  <CodeBlock
+                    code={c.snippet}
+                    language={c.language || undefined}
+                    startLineOffset={c.startLine}
+                    filePath={c.filePath}
+                  />
+                </div>
+              )}
             </div>
           );
         })}
       </div>
-
-      {expandedIdx !== null && citations[expandedIdx] && (
-        <CodeBlock
-          code={citations[expandedIdx].snippet}
-          filePath={`${citations[expandedIdx].filePath}${citations[expandedIdx].symbolName ? ` · ${citations[expandedIdx].symbolName}` : ''}`}
-          startLineOffset={citations[expandedIdx].startLine}
-          highlightRange={{
-            start: citations[expandedIdx].startLine,
-            end: citations[expandedIdx].endLine,
-          }}
-        />
-      )}
     </div>
   );
 };

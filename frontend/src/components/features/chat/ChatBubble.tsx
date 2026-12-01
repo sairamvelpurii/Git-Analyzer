@@ -36,10 +36,7 @@ function renderFormattedParagraphs(text: string): React.ReactNode {
   });
 }
 
-export const ChatBubble: React.FC<ChatBubbleProps> = ({
-  message,
-  repositoryId,
-}) => {
+export const ChatBubble: React.FC<ChatBubbleProps> = ({ message }) => {
   const isUser = message.role === 'user';
 
   return (
@@ -67,7 +64,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
               )}
             </span>
             <span className="font-mono text-xs font-medium uppercase tracking-[0.05em] text-ink">
-              {isUser ? 'Developer' : 'Git-Analyzer RAG'}
+              {isUser ? 'Developer' : 'GitAnalyzer AI'}
             </span>
           </div>
 
@@ -76,22 +73,22 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
           </span>
         </div>
 
-        <div className="text-sm text-ink space-y-2.5">
+        <div
+          className={cn(
+            'text-ink space-y-2.5',
+            isUser ? 'text-sm' : 'font-editorial text-[15px] leading-relaxed',
+          )}
+        >
           {renderFormattedParagraphs(message.content)}
         </div>
 
-        {!isUser && (
-          <CitationList citations={message.citations} repositoryId={repositoryId} />
-        )}
+        {!isUser && <CitationList citations={message.citations} />}
 
         {!isUser && message.metadata?.model && (
           <div className="flex flex-wrap items-center gap-3 pt-1 font-mono text-[11px] text-quiet">
             <span>model: {message.metadata.model}</span>
             {typeof message.metadata.latencyMs === 'number' && (
               <span>latency: {message.metadata.latencyMs}ms</span>
-            )}
-            {message.metadata.agentTrace && message.metadata.agentTrace.length > 0 && (
-              <span>pipeline: {message.metadata.agentTrace.join(' → ')}</span>
             )}
           </div>
         )}

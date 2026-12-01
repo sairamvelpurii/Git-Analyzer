@@ -1,28 +1,24 @@
-import type { Conversation, Message } from '@/types';
-import { apiRequest, getApiBaseUrl, getStoredToken } from './apiClient';
+import { ApiClientError, apiRequest, getApiBaseUrl, getStoredToken } from './apiClient';
+import type { Citation, Conversation, Message } from '@/types';
 
 export interface StreamHandlers {
-  onMeta?: (payload: { userMessage: Message }) => void;
-  onToken?: (text: string) => void;
+  onCitations?: (citations: Citation[]) => void;
+  onChunk?: (text: string) => void;
   onDone?: (payload: {
     conversation: Conversation;
+    userMessage: Message;
     assistantMessage: Message;
   }) => void;
 }
 
-/**
- * Codebase Q&A Conversations API Service (`/api/conversations/*` & `/api/ai/chat`)
- */
 export const chatService = {
-  async listConversations(repositoryId?: string) {
-    const query = repositoryId ? `?repositoryId=${encodeURIComponent(repositoryId)}` : '';
-    const res = await apiRequest<{ conversations: Conversation[] }>(
-      `/conversations${query}`,
-    );
+  async listConversations(repositoryId?: string): Promise<Conversation[]> {
+    const qs = repositoryId ? `?repositoryId=${encodeURIComponent(repositoryId)}` : '';
+    const res = await apiRequest<{ conversations: Conversation[] }>(`/conversations${qs}`);
     return res.data.conversations;
   },
 
-  async createConversation(repositoryId: string, title?: string) {
+  async createConversation(repositoryId: string, title?: string): Promise<Conversation> {
     const res = await apiRequest<{ conversation: Conversation }>('/conversations', {
       method: 'POST',
       body: JSON.stringify({ repositoryId, title }),
@@ -30,42 +26,44 @@ export const chatService = {
     return res.data.conversation;
   },
 
-  async getConversation(conversationId: string) {
-    const res = await apiRequest<{
-      conversation: Conversation;
-      messages: Message[];
-    }>(`/conversations/${conversationId}`);
+  async getConversation(
+    conversationId: string,
+  ): Promise<{ conversation: Conversation; messages: Message[] }> {
+    const res = await apiRequest<{ conversation: Conversation; messages: Message[] }>(
+      `/conversations/${conversationId}`,
+    );
     return res.data;
   },
 
-  async postMessage(
+  async deleteConversation(conversationId: string): Promise<void> {
+    await apiRequest(`/conversations/${conversationId}`, { method: 'DELETE' });
+  },
+
+  async sendMessage(
     conversationId: string,
-    content: string,
-    topK = 6,
-    branch?: string,
-  ) {
+    question: string,
+  ): Promise<{
+    conversation: Conversation;
+    userMessage: Message;
+    assistantMessage: Message;
+  }> {
     const res = await apiRequest<{
       conversation: Conversation;
       userMessage: Message;
       assistantMessage: Message;
     }>(`/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ content, topK, ...(branch ? { branch } : {}) }),
+      body: JSON.stringify({ content: question, question }),
     });
     return res.data;
   },
 
-  async deleteConversation(conversationId: string) {
-    await apiRequest(`/conversations/${conversationId}`, { method: 'DELETE' });
-  },
-
   async streamMessage(
     conversationId: string,
-    content: string,
+    question: string,
     handlers: StreamHandlers,
-    topK = 6,
-    branch?: string,
-  ) {
+    signal?: AbortSignal,
+  ): Promise<void> {
     const token = getStoredToken();
     const response = await fetch(
       `${getApiBaseUrl()}/conversations/${conversationId}/messages/stream`,
@@ -73,32 +71,33 @@ export const chatService = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ content, topK, ...(branch ? { branch } : {}) }),
+        body: JSON.stringify({ content: question, question }),
+        signal,
       },
     );
 
     if (!response.ok || !response.body) {
-      let errMsg = `Streaming failed (HTTP ${response.status})`;
-      try {
-        const json = (await response.json()) as { error?: { message?: string } };
-        if (json?.error?.message) errMsg = json.error.message;
-      } catch {
-        // Ignore parse failures on non-JSON error responses
-      }
-      throw new Error(errMsg);
+      const json = (await response.json().catch(() => null)) as
+        | { error?: { code?: string; message?: string } }
+        | null;
+      throw new ApiClientError({
+        status: response.status,
+        code: json?.error?.code || 'STREAM_ERROR',
+        message: json?.error?.message || `Streaming request failed (HTTP ${response.status})`,
+      });
     }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
 
-    const handleBlock = (block: string): void => {
-      const lines = block.split(/\r?\n/);
-      let eventType = 'token';
+    const handleFrame = (rawFrame: string): void => {
+      const lines = rawFrame.split('\n');
+      let eventType = 'message';
       const dataLines: string[] = [];
+
       for (const line of lines) {
         if (line.startsWith('event:')) {
           eventType = line.slice(6).trim();
@@ -106,23 +105,22 @@ export const chatService = {
           dataLines.push(line.slice(5).trim());
         }
       }
-      if (dataLines.length === 0) return;
-      const parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
 
-      if (eventType === 'meta' && parsed.userMessage) {
-        handlers.onMeta?.({ userMessage: parsed.userMessage as Message });
-      } else if (eventType === 'token' && typeof parsed.text === 'string') {
-        handlers.onToken?.(parsed.text);
+      if (dataLines.length === 0) return;
+      const parsed = JSON.parse(dataLines.join('\n'));
+
+      if (eventType === 'citations' && Array.isArray(parsed.citations)) {
+        handlers.onCitations?.(parsed.citations);
+      } else if ((eventType === 'chunk' || eventType === 'token') && (parsed.content || parsed.text)) {
+        handlers.onChunk?.(parsed.content || parsed.text);
       } else if (eventType === 'done') {
-        handlers.onDone?.(
-          parsed as { conversation: Conversation; assistantMessage: Message },
-        );
+        handlers.onDone?.(parsed);
       } else if (eventType === 'error') {
-        throw new Error(
-          typeof parsed.detail === 'string'
-            ? parsed.detail
-            : 'AI streaming interrupted',
-        );
+        throw new ApiClientError({
+          status: 503,
+          code: parsed.code || 'EXTERNAL_SERVICE_ERROR',
+          message: parsed.message || 'AI streaming failed',
+        });
       }
     };
 
@@ -130,14 +128,15 @@ export const chatService = {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split(/\r?\n\r?\n/);
-      buffer = blocks.pop() ?? '';
-      for (const block of blocks) {
-        if (block.trim()) handleBlock(block);
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        if (frame.trim()) handleFrame(frame);
       }
     }
+
     if (buffer.trim()) {
-      handleBlock(buffer);
+      handleFrame(buffer);
     }
   },
 };

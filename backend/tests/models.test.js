@@ -2,8 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/glob
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase } from '../src/config/db.js';
+import { Conversation } from '../src/models/Conversation.js';
+import { IndexingJob } from '../src/models/IndexingJob.js';
+import { Message } from '../src/models/Message.js';
 import { Repository } from '../src/models/Repository.js';
-import { Review } from '../src/models/Review.js';
 import { User } from '../src/models/User.js';
 
 process.env.NODE_ENV = 'test';
@@ -13,7 +15,13 @@ let mongoServer;
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await connectDatabase(mongoServer.getUri());
-  await Promise.all([User.init(), Repository.init(), Review.init()]);
+  await Promise.all([
+    User.init(),
+    Repository.init(),
+    IndexingJob.init(),
+    Conversation.init(),
+    Message.init(),
+  ]);
 });
 
 afterEach(async () => {
@@ -29,8 +37,8 @@ afterAll(async () => {
   }
 });
 
-describe('Phase 2 Mongoose Schema Invariants', () => {
-  it('allows multiple email/password users without githubId collision', async () => {
+describe('GitAnalyzer Mongoose Schema Invariants', () => {
+  it('allows multiple email/password users without email collision', async () => {
     const u1 = await User.create({
       name: 'Dev One',
       email: 'dev1@example.com',
@@ -46,16 +54,20 @@ describe('Phase 2 Mongoose Schema Invariants', () => {
     expect(u2._id).toBeDefined();
   });
 
-  it('enforces unique { userId, githubId } per user on Repository', async () => {
+  it('enforces unique { userId, githubId } per user on Repository and derives htmlUrl', async () => {
     const userId = new mongoose.Types.ObjectId();
-    await Repository.create({
+    const repo = await Repository.create({
       userId,
       githubId: 1001,
       fullName: 'maya-lin/taskflow-api',
       name: 'taskflow-api',
       owner: 'maya-lin',
-      installationId: 58291044,
+      stars: 42,
     });
+
+    expect(repo.htmlUrl).toBe('https://github.com/maya-lin/taskflow-api');
+    expect(repo.stars).toBe(42);
+    expect(repo.indexingStatus).toBe('pending');
 
     await expect(
       Repository.create({
@@ -64,50 +76,46 @@ describe('Phase 2 Mongoose Schema Invariants', () => {
         fullName: 'maya-lin/taskflow-api',
         name: 'taskflow-api',
         owner: 'maya-lin',
-        installationId: 58291044,
       }),
     ).rejects.toThrow();
   });
 
-  it('computes Review stats automatically from findings[] on validation', async () => {
-    const review = new Review({
-      pullRequestId: new mongoose.Types.ObjectId(),
-      repositoryId: new mongoose.Types.ObjectId(),
-      userId: new mongoose.Types.ObjectId(),
-      summary: 'Test summary',
-      overallRisk: 'high',
-      model: 'ollama/qwen2.5-coder:7b',
-      latencyMs: 1200,
-      findings: [
+  it('validates IndexingJob progress and Message embedded citations', async () => {
+    const userId = new mongoose.Types.ObjectId();
+    const repoId = new mongoose.Types.ObjectId();
+
+    const job = await IndexingJob.create({
+      repositoryId: repoId,
+      userId,
+      commitSha: 'a'.repeat(40),
+      branch: 'main',
+      progress: { totalFiles: 12, processedFiles: 6, totalChunks: 28 },
+    });
+    expect(job.status).toBe('queued');
+    expect(job.progress.totalFiles).toBe(12);
+
+    const conv = await Conversation.create({
+      userId,
+      repositoryId: repoId,
+      title: 'How does auth work?',
+    });
+    const msg = await Message.create({
+      conversationId: conv._id,
+      role: 'assistant',
+      content: 'Auth middleware checks JWTs.',
+      citations: [
         {
-          severity: 'critical',
-          category: 'security',
-          file: 'src/auth.js',
-          line: 10,
-          title: 'Missing signature check',
-          description: 'Webhook accepts unverified payloads.',
-          confidence: 0.95,
-        },
-        {
-          severity: 'medium',
-          category: 'bug',
-          file: 'src/auth.js',
-          line: 25,
-          title: 'Unhandled null return',
-          description: 'Null user crashes middleware.',
-          confidence: 0.85,
+          filePath: 'src/middleware/auth.js',
+          symbolName: 'requireAuth',
+          startLine: 10,
+          endLine: 25,
+          snippet: 'export function requireAuth() {}',
+          score: 0.91,
+          githubUrl: 'https://github.com/acme/demo/blob/main/src/middleware/auth.js#L10-L25',
         },
       ],
     });
-
-    await review.validate();
-
-    expect(review.stats).toEqual({
-      total: 2,
-      critical: 1,
-      high: 0,
-      medium: 1,
-      low: 0,
-    });
+    expect(msg.citations).toHaveLength(1);
+    expect(msg.citations[0].githubUrl).toContain('#L10-L25');
   });
 });

@@ -1,27 +1,28 @@
 {
-  "name": "git-analyzer-backend",
+  "name": "gitanalyzer-backend",
   "version": "0.1.0",
-  "description": "Node.js + Express REST API gateway, GitHub integration hub, and BullMQ orchestrator for Git-Analyzer",
+  "description": "Node.js + Express REST API and Node RAG backend for GitAnalyzer",
   "type": "module",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "worker": "node src/workers/index.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "dependencies": {
-    "@octokit/app": "^16.1.4",
+    "@huggingface/transformers": "^4.3.2",
     "@octokit/rest": "^22.0.1",
+    "@qdrant/js-client-rest": "^1.20.0",
     "axios": "^1.21.1",
     "bcryptjs": "^3.0.3",
-    "bullmq": "^6.7.10",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
-    "ioredis": "^6.1.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.1",
     "morgan": "^1.10.0",

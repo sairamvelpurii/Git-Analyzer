@@ -1,105 +1,73 @@
-import React from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LogOut, Menu } from 'lucide-react';
-import { Avatar, Badge, Breadcrumb, Button } from '@/components/ui';
-import { useAuthStore } from '@/stores/authStore';
-import { useUiStore } from '@/stores/uiStore';
+import React, { useState } from 'react';
+import { Outlet, Link } from 'react-router-dom';
+import { Menu, Plus } from 'lucide-react';
+import { Breadcrumb, Button, Badge } from '@/components/ui';
+import { ConnectRepoModal } from '@/components/features/repos/ConnectRepoModal';
 import { Sidebar } from './Sidebar';
 
-function buildBreadcrumbs(pathname: string) {
-  const segments = pathname.replace(/^\/app\/?/, '').split('/').filter(Boolean);
-  const items = [{ label: 'workspace', to: '/app/dashboard' }];
-
-  let acc = '/app';
-  segments.forEach((seg, idx) => {
-    acc += `/${seg}`;
-    const isLast = idx === segments.length - 1;
-    items.push({
-      label: seg.length > 20 ? `${seg.slice(0, 10)}...` : seg,
-      to: isLast ? '' : acc,
-    });
-  });
-
-  return items;
+export interface AppLayoutProps {
+  title?: string;
+  breadcrumbs?: Array<{ label: string; to?: string }>;
 }
 
 /**
- * Authenticated Application Layout
+ * Authenticated Workspace Shell
  *
- * Wraps all `/app/*` workspace screens with the collapsible Sidebar,
- * top utility header (Breadcrumb, Demo Mode tag, User profile & Logout),
- * and main scroll viewport.
+ * Left navigation sidebar + top header with Quick Add Public Repository trigger.
  */
-export const AppLayout: React.FC = () => {
-  const { pathname } = useLocation();
-  const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
-  const isDemoMode = useAuthStore((s) => s.isDemoMode);
-  const logout = useAuthStore((s) => s.logout);
-  const setMobileSidebarOpen = useUiStore((s) => s.setMobileSidebarOpen);
-
-  const handleLogout = async (): Promise<void> => {
-    await logout();
-    navigate('/login');
-  };
+export const AppLayout: React.FC<AppLayoutProps> = ({ breadcrumbs }) => {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
 
   return (
     <div className="min-h-screen flex bg-paper text-ink">
-      <a
-        href="#app-main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:bg-ink focus:text-surface focus:font-mono focus:text-xs"
-      >
-        Skip to workspace content
-      </a>
+      <Sidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
-      <Sidebar />
-
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top utility bar */}
-        <header className="h-14 px-4 sm:px-6 border-b border-[var(--ga-hairline)] bg-surface flex items-center justify-between gap-4 sticky top-0 z-20">
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-16 bg-paper/95 backdrop-blur-sm border-b border-[var(--ga-hairline)] px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              aria-label="Open workspace menu"
-              className="lg:hidden inline-flex items-center justify-center h-9 w-9 border border-[var(--ga-border)] rounded-[2px] text-ink cursor-pointer shrink-0"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden p-2 text-ink border border-[var(--ga-hairline)] rounded-[2px]"
+              aria-label="Open workspace navigation"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <Breadcrumb items={buildBreadcrumbs(pathname)} />
+
+            {breadcrumbs && breadcrumbs.length > 0 ? (
+              <Breadcrumb items={breadcrumbs} />
+            ) : (
+              <Link
+                to="/app"
+                className="font-mono text-xs uppercase tracking-[0.08em] text-quiet hover:text-ink truncate"
+              >
+                gitanalyzer / workspace
+              </Link>
+            )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <Badge variant={isDemoMode ? 'success' : 'ink'} className="hidden sm:inline-flex">
-              {isDemoMode ? 'Demo Mode' : 'Live Session'}
+          <div className="flex items-center gap-2.5">
+            <Badge variant="ink" className="hidden sm:inline-flex">
+              GitAnalyzer RAG
             </Badge>
-
-            <Link
-              to="/app/settings"
-              className="flex items-center gap-2 hover:opacity-85 transition-opacity"
-            >
-              <Avatar name={user?.name ?? 'Maya Lin'} size="sm" />
-              <span className="hidden md:inline text-sm font-medium text-ink">
-                {user?.name ?? 'Maya Lin'}
-              </span>
-            </Link>
-
             <Button
-              variant="ghost"
+              variant="primary"
               size="sm"
-              onClick={handleLogout}
-              leftIcon={<LogOut className="h-3.5 w-3.5" />}
-              aria-label="Log out"
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => setConnectOpen(true)}
             >
-              <span className="hidden sm:inline">Logout</span>
+              Add Repository
             </Button>
           </div>
         </header>
 
-        <main id="app-main" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1280px] w-full mx-auto">
           <Outlet />
         </main>
       </div>
+
+      <ConnectRepoModal open={connectOpen} onClose={() => setConnectOpen(false)} />
     </div>
   );
 };

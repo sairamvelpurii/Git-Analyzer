@@ -38,6 +38,7 @@ MANIFEST
 venv/
 .pytest_cache/
 coverage/
+.qdrant_local.json
 
 # IDEs and Editors
 .vscode/

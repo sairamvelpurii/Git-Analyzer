@@ -26,6 +26,14 @@
     color: var(--ga-ink);
   }
 
+  h1,
+  h2,
+  h3,
+  .font-editorial {
+    font-family: var(--font-serif);
+    letter-spacing: -0.02em;
+  }
+
   /* Use monospace tabular numerals in line numbers & metric counters so columns align */
   code,
   pre,

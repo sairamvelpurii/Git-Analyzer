@@ -1,158 +1,109 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert, Button, Input, SlashBadge } from '@/components/ui';
-import { BrandMark } from '@/components/layout/BrandMark';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import { Alert, Button, Card, Input, SlashBadge } from '@/components/ui';
 import { ApiClientError } from '@/services/apiClient';
 import { useAuthStore } from '@/stores/authStore';
+import { useUiStore } from '@/stores/uiStore';
 
-/**
- * Login Page (`/login`)
- *
- * Authenticates via `POST /api/auth/login` when the Express backend is running,
- * and offers a one-click Demo Mode option if the local backend/DB isn't started yet.
- */
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const login = useAuthStore((s) => s.login);
-  const demoLogin = useAuthStore((s) => s.demoLogin);
+  const addToast = useUiStore((s) => s.addToast);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [showDemoFallback, setShowDemoFallback] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const redirectTo = searchParams.get('redirect') || '/app/dashboard';
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError('Enter a valid email address.');
-      return;
-    }
-    if (!password) {
-      setError('Password is required.');
+    setErrorMsg(null);
+
+    if (!email.trim() || !password) {
+      setErrorMsg('Please enter both your email address and password.');
       return;
     }
 
-    setError('');
-    setShowDemoFallback(false);
-    setIsSubmitting(true);
-
+    setIsLoading(true);
     try {
-      await login(email, password);
-      navigate(redirectTo);
+      const user = await login(email.trim(), password);
+      addToast({
+        title: `Welcome back, ${user.name}`,
+        description: 'Signed in to your GitAnalyzer workspace.',
+        variant: 'success',
+      });
+      navigate('/app');
     } catch (err) {
-      if (err instanceof ApiClientError && err.isNetworkError) {
-        setError(err.message);
-        setShowDemoFallback(true);
-      } else if (err instanceof Error) {
-        setError(err.message);
+      if (err instanceof ApiClientError) {
+        setErrorMsg(err.message);
       } else {
-        setError('Unable to sign in right now.');
+        setErrorMsg(
+          'Unable to connect to the backend API. Make sure the server is running and try again.',
+        );
       }
     } finally {
-      setIsSubmitting(false);
+      setIsLoading(false);
     }
-  };
-
-  const handleDemoMode = (): void => {
-    demoLogin(email);
-    navigate(redirectTo);
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-ink">
-      {/* Minimal top hairline console bar */}
-      <header className="h-14 px-4 sm:px-8 border-b border-[var(--ga-hairline)] flex items-center justify-between">
-        <Link to="/" aria-label="Back to Git-Analyzer home">
-          <BrandMark />
-        </Link>
-        <Link to="/register">
-          <SlashBadge prefix=">" label="Create account" />
-        </Link>
-      </header>
+    <div className="max-w-[460px] mx-auto px-4 py-14 sm:py-20 space-y-6">
+      <div className="space-y-2 text-center">
+        <SlashBadge prefix="/" label="auth/login" />
+        <h1 className="text-3xl font-bold tracking-[-0.03em] text-ink">
+          Sign in to GitAnalyzer
+        </h1>
+        <p className="text-sm text-muted">
+          Access your indexed GitHub repositories and saved AI conversations.
+        </p>
+      </div>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md space-y-6">
-          <div className="space-y-1.5">
-            <h1 className="text-3xl font-bold tracking-[-0.03em] text-ink">
-              Welcome back
-            </h1>
-            <p className="text-sm text-body">
-              Sign in to inspect your connected repositories, ask code questions, and view PR
-              reviews.
-            </p>
-          </div>
+      <Card variant="paper" padding="lg" className="border-ink space-y-5">
+        {errorMsg && (
+          <Alert variant="error" title="Sign in failed">
+            {errorMsg}
+          </Alert>
+        )}
 
-          {error && (
-            <Alert
-              variant="error"
-              action={
-                showDemoFallback ? (
-                  <Button variant="outline" size="sm" onClick={handleDemoMode}>
-                    Open Demo Mode
-                  </Button>
-                ) : undefined
-              }
-            >
-              {error}
-            </Alert>
-          )}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="Email address"
+            type="email"
+            placeholder="developer@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-            <Input
-              label="Email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="developer@example.com"
-              autoComplete="email"
-              required
-            />
+          <Input
+            label="Password"
+            type="password"
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
 
-            <Input
-              label="Password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              autoComplete="current-password"
-              required
-            />
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            isLoading={isLoading}
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+          >
+            Sign in
+          </Button>
+        </form>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              isLoading={isSubmitting}
-              className="w-full"
-            >
-              Sign in
-            </Button>
-          </form>
-
-          <div className="space-y-3 pt-2 border-t border-[var(--ga-hairline)]">
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={handleDemoMode}
-              className="w-full"
-            >
-              Try Demo Workspace (No Database Needed)
-            </Button>
-
-            <p className="text-xs text-center text-quiet">
-              Need an account?{' '}
-              <Link to="/register" className="text-ink font-medium underline">
-                Register here
-              </Link>
-            </p>
-          </div>
-        </div>
-      </main>
+        <p className="text-xs text-muted text-center pt-2 border-t border-[var(--ga-hairline)]">
+          New to GitAnalyzer?{' '}
+          <Link to="/register" className="font-semibold text-primary-700 hover:underline">
+            Create a free account
+          </Link>
+        </p>
+      </Card>
     </div>
   );
 };

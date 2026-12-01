@@ -37,7 +37,11 @@ describe('Phase 2 Backend Health & Authentication API', () => {
     password: 'DevPassword2026',
   };
 
-  it('GET /api/health returns 200 and connected database status', async () => {
+  it('GET / and GET /api/health return 200 and connected database status', async () => {
+    const rootRes = await request(app).get('/');
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.body.service).toBe('GitAnalyzer API');
+
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);

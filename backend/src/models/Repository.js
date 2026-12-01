@@ -4,8 +4,8 @@ import { INDEXING_STATUSES } from '../utils/constants.js';
 /**
  * Repository Schema (`repositories` collection)
  *
- * Tracks GitHub repositories connected by a user along with indexing telemetry.
- * Every query MUST include `userId` to prevent cross-tenant repository access.
+ * Tracks public GitHub repositories connected by a user along with indexing metadata.
+ * Every query MUST include `userId` to enforce per-user tenant isolation.
  */
 const repositorySchema = new mongoose.Schema(
   {
@@ -41,18 +41,15 @@ const repositorySchema = new mongoose.Schema(
       default: '',
       maxlength: 1000,
     },
+    htmlUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     defaultBranch: {
       type: String,
       required: true,
       default: 'main',
-    },
-    indexedBranches: {
-      type: [String],
-      default: [],
-    },
-    autoPublishPrReviews: {
-      type: Boolean,
-      default: false,
     },
     language: {
       type: String,
@@ -62,20 +59,25 @@ const repositorySchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    stars: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     isPrivate: {
       type: Boolean,
       required: true,
       default: false,
-    },
-    installationId: {
-      type: Number,
-      default: null,
     },
     indexingStatus: {
       type: String,
       enum: INDEXING_STATUSES,
       default: 'pending',
       index: true,
+    },
+    indexingError: {
+      type: String,
+      default: null,
     },
     lastIndexedAt: {
       type: Date,
@@ -106,7 +108,16 @@ const repositorySchema = new mongoose.Schema(
   },
 );
 
-// Prevent the same user from connecting the same GitHub repository twice.
 repositorySchema.index({ userId: 1, githubId: 1 }, { unique: true });
 
-export const Repository = mongoose.model('Repository', repositorySchema);
+repositorySchema.pre('validate', function syncDerivedFields() {
+  if (this.owner && this.name && !this.fullName) {
+    this.fullName = `${this.owner}/${this.name}`;
+  }
+  if (this.fullName && !this.htmlUrl) {
+    this.htmlUrl = `https://github.com/${this.fullName}`;
+  }
+});
+
+export const Repository =
+  mongoose.models.Repository || mongoose.model('Repository', repositorySchema);

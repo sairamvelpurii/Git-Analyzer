@@ -1,26 +1,19 @@
 import mongoose from 'mongoose';
 
-/**
- * Embedded Citation Sub-schema
- * Uses `{ _id: false }` so each source citation doesn't create extra ObjectIds.
- */
 const citationSchema = new mongoose.Schema(
   {
     filePath: { type: String, required: true },
     symbolName: { type: String, default: null },
+    language: { type: String, default: null },
     startLine: { type: Number, required: true, min: 1 },
     endLine: { type: Number, required: true, min: 1 },
     snippet: { type: String, required: true },
     score: { type: Number, min: 0, max: 1, default: null },
+    githubUrl: { type: String, default: null },
   },
   { _id: false },
 );
 
-/**
- * Message Schema (`messages` collection)
- *
- * Immutable chronological log of user questions and grounded AI responses.
- */
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -46,8 +39,8 @@ const messageSchema = new mongoose.Schema(
     metadata: {
       tokenCount: { type: Number, min: 0, default: null },
       model: { type: String, default: null },
+      provider: { type: String, default: null },
       latencyMs: { type: Number, min: 0, default: null },
-      agentTrace: { type: [String], default: [] },
     },
   },
   {
@@ -57,4 +50,4 @@ const messageSchema = new mongoose.Schema(
 
 messageSchema.index({ conversationId: 1, createdAt: 1 });
 
-export const Message = mongoose.model('Message', messageSchema);
+export const Message = mongoose.models.Message || mongoose.model('Message', messageSchema);

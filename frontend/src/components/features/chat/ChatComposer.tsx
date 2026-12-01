@@ -45,7 +45,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         placeholder={
           disabled
             ? 'Finish indexing this repository before asking codebase questions...'
-            : `Ask a question about ${repositoryName} (e.g., "How are webhooks verified?")`
+            : `Ask a question about ${repositoryName} (e.g., "Where is authentication implemented?")`
         }
         aria-label="Ask a question about the repository"
         className="border-0 px-1 py-1 focus:border-0"

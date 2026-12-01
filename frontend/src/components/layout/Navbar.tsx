@@ -1,112 +1,127 @@
 import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
-import { SlashBadge } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { useAuthStore } from '@/stores/authStore';
 import { BrandMark } from './BrandMark';
 
 /**
- * Public Navigation Bar
- *
- * Uses crisp split-prefix route badges (`/ features`, `/ architecture`, `/ about`)
- * inspired by Swiss-editorial spec sheets while preserving clean responsive ergonomics.
+ * Top Sticky Editorial Navbar for public pages.
  */
 export const Navbar: React.FC = () => {
-  const { pathname } = useLocation();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const navigate = useNavigate();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const logout = useAuthStore((s) => s.logout);
 
-  const navItems = [
-    { to: '/features', label: 'features' },
-    { to: '/architecture', label: 'architecture' },
-    { to: '/about', label: 'about' },
-  ];
+  const handleLogout = (): void => {
+    logout();
+    setMobileOpen(false);
+    navigate('/');
+  };
 
   return (
-    <header className="sticky top-0 z-30 bg-paper/95 backdrop-blur-[2px] border-b border-[var(--ga-hairline)]">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 lg:gap-6">
-          <Link to="/" aria-label="Git-Analyzer home" className="shrink-0">
-            <BrandMark />
-          </Link>
+    <header className="sticky top-0 z-40 h-16 bg-paper/95 backdrop-blur-sm border-b border-[var(--ga-hairline)]">
+      <div className="max-w-[1280px] mx-auto h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+        <Link to="/" aria-label="GitAnalyzer home" className="shrink-0">
+          <BrandMark showText />
+        </Link>
 
-          <nav aria-label="Primary public navigation" className="hidden md:flex items-center gap-2.5">
-            {navItems.map((item) => (
-              <Link key={item.to} to={item.to}>
-                <SlashBadge
-                  prefix="/"
-                  label={item.label}
-                  active={pathname === item.to}
-                />
-              </Link>
-            ))}
-          </nav>
-        </div>
+        <nav className="hidden md:flex items-center gap-6" aria-label="Main navigation">
+          <a
+            href="#how-it-works"
+            className="text-sm font-medium text-body hover:text-ink transition-colors"
+          >
+            How It Works
+          </a>
+          <a
+            href="#why-gitanalyzer"
+            className="text-sm font-medium text-body hover:text-ink transition-colors"
+          >
+            Why GitAnalyzer
+          </a>
+        </nav>
 
-        {/* Right authentication entry points */}
-        <div className="hidden md:flex items-center gap-2.5">
+        <div className="hidden md:flex items-center gap-3">
           {isAuthenticated ? (
-            <Link to="/app/dashboard">
-              <SlashBadge prefix=">" label="workspace" active />
-            </Link>
+            <>
+              <Button variant="outline" size="sm" onClick={handleLogout}>
+                Log out
+              </Button>
+              <Link to="/app">
+                <Button variant="primary" size="sm">
+                  Open Workspace →
+                </Button>
+              </Link>
+            </>
           ) : (
             <>
               <Link to="/login">
-                <SlashBadge prefix="/" label="login" active={pathname === '/login'} />
+                <Button variant="ghost" size="sm">
+                  Sign in
+                </Button>
               </Link>
-              <Link
-                to="/register"
-                className="inline-flex items-center h-7 px-3 bg-primary-600 text-surface font-mono text-xs font-medium uppercase tracking-[0.06em] border border-primary-700 rounded-[2px] hover:bg-primary-700 transition-colors"
-              >
-                get started
+              <Link to="/register">
+                <Button variant="primary" size="sm">
+                  Get Started →
+                </Button>
               </Link>
             </>
           )}
         </div>
 
-        {/* Mobile menu button */}
         <button
           type="button"
+          className="md:hidden p-2 text-ink border border-[var(--ga-hairline)] rounded-[2px]"
           onClick={() => setMobileOpen((prev) => !prev)}
-          aria-expanded={mobileOpen}
           aria-label="Toggle navigation menu"
-          className="md:hidden inline-flex items-center justify-center h-10 w-10 border border-[var(--ga-border)] bg-surface text-ink rounded-[2px] cursor-pointer"
+          aria-expanded={mobileOpen}
         >
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
       </div>
 
-      {/* Mobile slide-down drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-[var(--ga-hairline)] bg-paper px-4 py-4 space-y-3">
-          <nav aria-label="Mobile public navigation" className="flex flex-col gap-2.5">
-            {navItems.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={() => setMobileOpen(false)}
-                className="inline-block"
-              >
-                <SlashBadge prefix="/" label={item.label} active={pathname === item.to} />
-              </Link>
-            ))}
-          </nav>
-          <div className="pt-3 border-t border-[var(--ga-hairline)] flex flex-wrap gap-2.5">
+        <div className="md:hidden bg-surface border-b border-ink px-4 py-4 space-y-4">
+          <div className="flex flex-col gap-3">
+            <a
+              href="#how-it-works"
+              onClick={() => setMobileOpen(false)}
+              className="text-sm font-medium text-ink py-1"
+            >
+              How It Works
+            </a>
+            <a
+              href="#why-gitanalyzer"
+              onClick={() => setMobileOpen(false)}
+              className="text-sm font-medium text-ink py-1"
+            >
+              Why GitAnalyzer
+            </a>
+          </div>
+          <div className="pt-3 border-t border-[var(--ga-hairline)] flex flex-col gap-2">
             {isAuthenticated ? (
-              <Link to="/app/dashboard" onClick={() => setMobileOpen(false)}>
-                <SlashBadge prefix=">" label="workspace" active />
-              </Link>
+              <>
+                <Link to="/app" onClick={() => setMobileOpen(false)}>
+                  <Button variant="primary" className="w-full">
+                    Open Workspace →
+                  </Button>
+                </Link>
+                <Button variant="outline" onClick={handleLogout} className="w-full">
+                  Log out
+                </Button>
+              </>
             ) : (
               <>
                 <Link to="/login" onClick={() => setMobileOpen(false)}>
-                  <SlashBadge prefix="/" label="login" active={pathname === '/login'} />
+                  <Button variant="outline" className="w-full">
+                    Sign in
+                  </Button>
                 </Link>
-                <Link
-                  to="/register"
-                  onClick={() => setMobileOpen(false)}
-                  className="inline-flex items-center h-7 px-3 bg-primary-600 text-surface font-mono text-xs uppercase tracking-[0.06em] rounded-[2px]"
-                >
-                  get started
+                <Link to="/register" onClick={() => setMobileOpen(false)}>
+                  <Button variant="primary" className="w-full">
+                    Get Started →
+                  </Button>
                 </Link>
               </>
             )}

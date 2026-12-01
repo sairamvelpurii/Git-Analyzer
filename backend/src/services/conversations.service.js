@@ -3,128 +3,175 @@ import { Message } from '../models/Message.js';
 import { Repository } from '../models/Repository.js';
 import { ApiError } from '../utils/apiError.js';
 import { ERROR_CODES } from '../utils/constants.js';
-import * as aiService from './ai.service.js';
+import { buildGitHubCitationUrl, INSUFFICIENT_EVIDENCE_MESSAGE } from './rag/responseFormatter.js';
+import { answerRepositoryQuestion, streamRepositoryQuestion } from './rag/ragPipeline.js';
 
-/**
- * Codebase Q&A Conversations Service
- *
- * Manages persisted multi-turn conversations and grounded citations in MongoDB
- * while enforcing repository indexing status and strict `userId` isolation.
- */
-
-function serializeConversation(doc, repositoryFullName = '') {
+export function serializeConversation(convDoc, extra = {}) {
   return {
-    id: doc._id.toString(),
-    repositoryId: doc.repositoryId.toString(),
-    repositoryFullName,
-    title: doc.title,
-    messageCount: doc.messageCount || 0,
-    lastMessageAt: doc.lastMessageAt,
-    createdAt: doc.createdAt,
-    updatedAt: doc.updatedAt,
+    id: convDoc._id.toString(),
+    userId: convDoc.userId.toString(),
+    repositoryId: convDoc.repositoryId.toString(),
+    title: convDoc.title,
+    messageCount: convDoc.messageCount || 0,
+    lastMessageAt: convDoc.lastMessageAt || convDoc.updatedAt || convDoc.createdAt,
+    createdAt: convDoc.createdAt,
+    updatedAt: convDoc.updatedAt,
+    ...extra,
   };
 }
 
-function serializeMessage(doc, extras = {}) {
+export function serializeMessage(msgDoc, repo) {
+  const citations = (msgDoc.citations || []).map((c) => ({
+    filePath: c.filePath,
+    symbolName: c.symbolName || null,
+    language: c.language || null,
+    startLine: c.startLine,
+    endLine: c.endLine,
+    snippet: c.snippet,
+    score: c.score ?? null,
+    githubUrl:
+      c.githubUrl ||
+      (repo?.fullName
+        ? buildGitHubCitationUrl({
+            fullName: repo.fullName,
+            branch: repo.defaultBranch || 'main',
+            filePath: c.filePath,
+            startLine: c.startLine,
+            endLine: c.endLine,
+          })
+        : null),
+  }));
+
   return {
-    id: doc._id.toString(),
-    conversationId: doc.conversationId.toString(),
-    role: doc.role,
-    content: doc.content,
-    citations: (doc.citations || []).map((c) => ({
-      filePath: c.filePath,
-      symbolName: c.symbolName || undefined,
-      startLine: c.startLine,
-      endLine: c.endLine,
-      snippet: c.snippet,
-      score: c.score ?? undefined,
-    })),
+    id: msgDoc._id.toString(),
+    conversationId: msgDoc.conversationId.toString(),
+    role: msgDoc.role,
+    content: msgDoc.content,
+    citations,
+    sources: citations,
     metadata: {
-      tokenCount: doc.metadata?.tokenCount ?? undefined,
-      model: doc.metadata?.model ?? undefined,
-      latencyMs: doc.metadata?.latencyMs ?? undefined,
-      agentTrace:
-        doc.metadata?.agentTrace && doc.metadata.agentTrace.length > 0
-          ? doc.metadata.agentTrace
-          : undefined,
-      ...extras,
+      tokenCount: msgDoc.metadata?.tokenCount ?? null,
+      model: msgDoc.metadata?.model ?? null,
+      provider: msgDoc.metadata?.provider ?? null,
+      latencyMs: msgDoc.metadata?.latencyMs ?? null,
     },
-    createdAt: doc.createdAt,
+    createdAt: msgDoc.createdAt,
   };
 }
 
-function deriveConversationTitle(questionText) {
-  const cleaned = questionText.replace(/\s+/g, ' ').trim();
-  if (cleaned.length <= 72) return cleaned;
-  return `${cleaned.slice(0, 69)}...`;
+function normalizeCitations(rawCitations, repo) {
+  if (!Array.isArray(rawCitations)) return [];
+  return rawCitations
+    .map((c) => {
+      const filePath = c.filePath || c.file_path;
+      const startLine = Math.max(1, Number(c.startLine ?? c.start_line ?? 1));
+      const endLine = Math.max(startLine, Number(c.endLine ?? c.end_line ?? startLine));
+      if (!filePath) return null;
+      return {
+        filePath,
+        symbolName: c.symbolName ?? c.symbol_name ?? null,
+        language: c.language || null,
+        startLine,
+        endLine,
+        snippet: String(c.snippet || ' ').slice(0, 750) || ' ',
+        score: typeof c.score === 'number' ? Math.max(0, Math.min(1, c.score)) : null,
+        githubUrl:
+          c.githubUrl ||
+          (repo?.fullName
+            ? buildGitHubCitationUrl({
+                fullName: repo.fullName,
+                branch: repo.defaultBranch || 'main',
+                filePath,
+                startLine,
+                endLine,
+              })
+            : null),
+      };
+    })
+    .filter(Boolean);
+}
+
+function deriveTitle(question) {
+  const clean = String(question || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return 'New Conversation';
+  return clean.length > 72 ? `${clean.slice(0, 69)}...` : clean;
 }
 
 /**
- * Lists conversations owned by `userId`, optionally filtered by `repositoryId`.
+ * Lists conversations strictly owned by `userId` (optionally scoped to `repositoryId`).
  */
 export async function listConversations(
   userId,
-  { repositoryId, page = 1, limit = 20 } = {},
+  { repositoryId, page = 1, limit = 25 } = {},
 ) {
   const filter = { userId };
   if (repositoryId) {
     filter.repositoryId = repositoryId;
   }
-  const skip = (page - 1) * limit;
 
-  const [docs, total] = await Promise.all([
-    Conversation.find(filter).sort({ lastMessageAt: -1 }).skip(skip).limit(limit),
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 25), 100);
+  const safePage = Math.max(1, Number(page) || 1);
+  const skip = (safePage - 1) * safeLimit;
+
+  const [conversations, total] = await Promise.all([
+    Conversation.find(filter).sort({ lastMessageAt: -1, updatedAt: -1 }).skip(skip).limit(safeLimit),
     Conversation.countDocuments(filter),
   ]);
 
-  const repoIds = [...new Set(docs.map((d) => d.repositoryId.toString()))];
-  const repos = await Repository.find({ _id: { $in: repoIds }, userId }).select(
-    '_id fullName',
-  );
-  const nameMap = new Map(repos.map((r) => [r._id.toString(), r.fullName]));
+  const repoIds = [...new Set(conversations.map((c) => c.repositoryId.toString()))];
+  const repos = repoIds.length
+    ? await Repository.find({ _id: { $in: repoIds }, userId }).select('fullName name owner defaultBranch')
+    : [];
+  const repoMap = new Map(repos.map((r) => [r._id.toString(), r]));
 
   return {
-    conversations: docs.map((doc) =>
-      serializeConversation(doc, nameMap.get(doc.repositoryId.toString()) || ''),
-    ),
+    conversations: conversations.map((conv) => {
+      const repo = repoMap.get(conv.repositoryId.toString());
+      return serializeConversation(conv, {
+        repositoryFullName: repo?.fullName || null,
+      });
+    }),
     pagination: {
-      page,
-      limit,
+      page: safePage,
+      limit: safeLimit,
       total,
-      pages: Math.max(1, Math.ceil(total / limit)),
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
     },
   };
 }
 
 /**
- * Creates a conversation thread tied to an indexed repository owned by `userId`.
+ * Creates a conversation for an indexed repository strictly owned by `userId`.
  */
-export async function createConversation(userId, { repositoryId, title }) {
+export async function createConversation(userId, { repositoryId, title } = {}) {
   const repo = await Repository.findOne({ _id: repositoryId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
+
   if (repo.indexingStatus !== 'completed') {
     throw new ApiError(
       422,
       ERROR_CODES.REPOSITORY_NOT_INDEXED,
-      'Repository must finish indexing before starting a codebase Q&A chat.',
+      'Repository must finish indexing before starting an AI codebase conversation.',
     );
   }
 
-  const doc = await Conversation.create({
+  const conversation = await Conversation.create({
     userId,
     repositoryId: repo._id,
-    title: title?.trim() || 'New Codebase Chat',
+    title: title?.trim() || 'New Conversation',
     messageCount: 0,
     lastMessageAt: new Date(),
   });
 
-  return serializeConversation(doc, repo.fullName);
+  return serializeConversation(conversation, {
+    repositoryFullName: repo.fullName,
+  });
 }
 
 /**
- * Loads one conversation owned by `userId` together with its chronological messages.
+ * Fetches one conversation + its chronological messages strictly owned by `userId`.
  */
 export async function getConversationWithMessages(userId, conversationId) {
   const conversation = await Conversation.findOne({ _id: conversationId, userId });
@@ -133,18 +180,20 @@ export async function getConversationWithMessages(userId, conversationId) {
   }
 
   const [repo, messages] = await Promise.all([
-    Repository.findOne({ _id: conversation.repositoryId, userId }).select('fullName'),
+    Repository.findOne({ _id: conversation.repositoryId, userId }),
     Message.find({ conversationId: conversation._id }).sort({ createdAt: 1 }),
   ]);
 
   return {
-    conversation: serializeConversation(conversation, repo?.fullName || ''),
-    messages: messages.map((msg) => serializeMessage(msg)),
+    conversation: serializeConversation(conversation, {
+      repositoryFullName: repo?.fullName || null,
+    }),
+    messages: messages.map((msg) => serializeMessage(msg, repo)),
   };
 }
 
 /**
- * Deletes a conversation owned by `userId` and all its messages.
+ * Deletes a conversation and all its messages strictly owned by `userId`.
  */
 export async function deleteConversation(userId, conversationId) {
   const conversation = await Conversation.findOne({ _id: conversationId, userId });
@@ -157,294 +206,282 @@ export async function deleteConversation(userId, conversationId) {
     Conversation.deleteOne({ _id: conversation._id, userId }),
   ]);
 
-  return { deletedConversationId: conversation._id.toString() };
+  return { deleted: true, id: conversationId };
 }
 
-function mapAiCitations(rawCitations) {
-  return (rawCitations || []).map((c) => ({
-    filePath: c.file_path ?? c.filePath,
-    symbolName: c.symbol_name ?? c.symbolName ?? null,
-    startLine: Math.max(1, Number(c.start_line ?? c.startLine ?? 1)),
-    endLine: Math.max(1, Number(c.end_line ?? c.endLine ?? 1)),
-    score: c.score ?? null,
-    snippet: c.snippet || '(empty snippet)',
-  }));
+async function runRagAnswer({ repo, userId, question, history, ragDeps = {} }) {
+  if (typeof ragDeps.queryCodebase === 'function') {
+    return ragDeps.queryCodebase({
+      repositoryId: repo._id.toString(),
+      userId: userId.toString(),
+      question,
+      history,
+      repository: repo,
+    });
+  }
+
+  return answerRepositoryQuestion({
+    repository: repo,
+    userId: userId.toString(),
+    question,
+    history,
+  });
 }
 
-async function prepareConversationTurn(userId, conversationId, content) {
+/**
+ * Persists a user question and grounded RAG assistant answer inside an existing conversation.
+ */
+export async function askQuestionInConversation(user, conversationId, body = {}, ragDeps = {}) {
+  const userId = user._id || user;
+  const question = String(body.content ?? body.question ?? body.message ?? '').trim();
+  if (!question) {
+    throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'Question text is required');
+  }
+
   const conversation = await Conversation.findOne({ _id: conversationId, userId });
   if (!conversation) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
   }
 
-  const repo = await Repository.findOne({
-    _id: conversation.repositoryId,
-    userId,
-  });
+  const repo = await Repository.findOne({ _id: conversation.repositoryId, userId });
   if (!repo) {
     throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
   }
+
   if (repo.indexingStatus !== 'completed') {
     throw new ApiError(
       422,
       ERROR_CODES.REPOSITORY_NOT_INDEXED,
-      'Repository must finish indexing before asking questions.',
+      'Repository must finish indexing before querying.',
     );
   }
 
-  const recentMessages = await Message.find({ conversationId: conversation._id })
+  const priorMessages = await Message.find({ conversationId: conversation._id })
     .sort({ createdAt: -1 })
     .limit(6)
     .lean();
-  const history = recentMessages.reverse().map((msg) => ({
-    role: msg.role,
-    content: msg.content,
+  const history = [...priorMessages].reverse().map((m) => ({
+    role: m.role,
+    content: m.content,
   }));
 
-  const userMessageDoc = await Message.create({
+  const started = Date.now();
+  const ragResult = await runRagAnswer({ repo, userId, question, history, ragDeps });
+  const latencyMs = Date.now() - started;
+
+  const normalizedCitations = normalizeCitations(
+    ragResult?.sources || ragResult?.citations,
+    repo,
+  );
+  const answerText = String(ragResult?.answer || '').trim() || INSUFFICIENT_EVIDENCE_MESSAGE;
+
+  const userMessage = await Message.create({
     conversationId: conversation._id,
     role: 'user',
-    content,
-    citations: [],
+    content: question,
   });
 
-  return { conversation, repo, history, userMessageDoc };
-}
-
-async function saveAssistantTurn({
-  userId,
-  conversation,
-  repo,
-  questionContent,
-  answerText,
-  citations,
-  provider,
-  model,
-  latencyMs,
-  agentTrace = [],
-}) {
-  const assistantMessageDoc = await Message.create({
+  const assistantMessage = await Message.create({
     conversationId: conversation._id,
     role: 'assistant',
     content: answerText,
-    citations: mapAiCitations(citations),
+    citations: normalizedCitations,
     metadata: {
-      model: model || null,
-      latencyMs: latencyMs ?? null,
-      agentTrace: Array.isArray(agentTrace) ? agentTrace : [],
+      model: ragResult?.modelUsed || ragResult?.model || null,
+      provider: ragResult?.providerUsed || ragResult?.provider || null,
+      latencyMs,
     },
   });
 
   const nextTitle =
-    conversation.title === 'New Codebase Chat' || conversation.title === 'New Conversation'
-      ? deriveConversationTitle(questionContent)
+    conversation.messageCount === 0 && conversation.title === 'New Conversation'
+      ? deriveTitle(question)
       : conversation.title;
 
-  const updatedConversation = await Conversation.findOneAndUpdate(
-    { _id: conversation._id, userId },
+  const updatedConversation = await Conversation.findByIdAndUpdate(
+    conversation._id,
     {
-      $set: { title: nextTitle, lastMessageAt: new Date() },
+      $set: {
+        title: nextTitle,
+        lastMessageAt: assistantMessage.createdAt || new Date(),
+      },
       $inc: { messageCount: 2 },
     },
     { returnDocument: 'after' },
   );
 
+  const serializedAssistant = serializeMessage(assistantMessage, repo);
+
   return {
-    conversation: serializeConversation(updatedConversation, repo.fullName),
-    assistantMessage: serializeMessage(assistantMessageDoc, { provider }),
+    conversation: serializeConversation(updatedConversation, {
+      repositoryFullName: repo.fullName,
+    }),
+    userMessage: serializeMessage(userMessage, repo),
+    assistantMessage: serializedAssistant,
+    answer: serializedAssistant.content,
+    sources: serializedAssistant.citations,
+    citations: serializedAssistant.citations,
   };
 }
 
 /**
- * Persists a user question, queries Python RAG pipeline with recent history,
- * saves the grounded assistant answer, and returns both message documents.
+ * Streams a RAG response over Server-Sent Events (SSE) and persists both messages on completion.
  */
-export async function askQuestionInConversation(
-  user,
-  conversationId,
-  { content, topK = 6, branch = null },
-  { aiClient = aiService } = {},
-) {
-  const userId = user._id;
-  const { conversation, repo, history, userMessageDoc } = await prepareConversationTurn(
-    userId,
-    conversationId,
-    content,
-  );
+export async function streamQuestionInConversation(user, conversationId, body = {}, res, ragDeps = {}) {
+  const userId = user._id || user;
+  const question = String(body.content ?? body.question ?? '').trim();
+  if (!question) {
+    throw new ApiError(400, ERROR_CODES.VALIDATION_ERROR, 'Question text is required');
+  }
 
-  const aiResult = await aiClient.queryCodebase({
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    repositoryName: repo.fullName,
-    question: content,
-    topK,
-    branch,
-    history,
-    llmProvider: user.preferredLlmProvider,
-    llmModel: user.preferredLlmModel,
-  });
+  const conversation = await Conversation.findOne({ _id: conversationId, userId });
+  if (!conversation) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Conversation not found');
+  }
 
-  const saved = await saveAssistantTurn({
-    userId,
-    conversation,
-    repo,
-    questionContent: content,
-    answerText: aiResult.answer,
-    citations: aiResult.citations,
-    provider: aiResult.provider,
-    model: aiResult.model || user.preferredLlmModel,
-    latencyMs: aiResult.latency_ms,
-    agentTrace: aiResult.agent_trace || [],
-  });
+  const repo = await Repository.findOne({ _id: conversation.repositoryId, userId });
+  if (!repo) {
+    throw new ApiError(404, ERROR_CODES.NOT_FOUND, 'Repository not found');
+  }
 
-  return {
-    conversation: saved.conversation,
-    userMessage: serializeMessage(userMessageDoc),
-    assistantMessage: saved.assistantMessage,
-  };
-}
+  if (repo.indexingStatus !== 'completed') {
+    throw new ApiError(
+      422,
+      ERROR_CODES.REPOSITORY_NOT_INDEXED,
+      'Repository must finish indexing before querying.',
+    );
+  }
 
-/**
- * Streams token-by-token RAG output over SSE (`text/event-stream`) from FastAPI
- * and persists the completed assistant reply + citations into MongoDB on completion.
- */
-export async function streamQuestionInConversation(
-  user,
-  conversationId,
-  { content, topK = 6, branch = null },
-  res,
-  { aiClient = aiService } = {},
-) {
-  const userId = user._id;
-  const { conversation, repo, history, userMessageDoc } = await prepareConversationTurn(
-    userId,
-    conversationId,
-    content,
-  );
+  const priorMessages = await Message.find({ conversationId: conversation._id })
+    .sort({ createdAt: -1 })
+    .limit(6)
+    .lean();
+  const history = [...priorMessages].reverse().map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
 
-  const aiStream = await aiClient.openRagStream({
-    repositoryId: repo._id.toString(),
-    userId: userId.toString(),
-    repositoryName: repo.fullName,
-    question: content,
-    topK,
-    branch,
-    history,
-    llmProvider: user.preferredLlmProvider,
-    llmModel: user.preferredLlmModel,
-  });
-
-  res.status(200);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders?.();
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
 
-  res.write(
-    `event: meta\ndata: ${JSON.stringify({
-      userMessage: serializeMessage(userMessageDoc),
-    })}\n\n`,
-  );
-
-  let buffer = '';
-  let currentEvent = 'token';
-  let fullAnswer = '';
-  let donePayload = null;
-  let errorDetail = null;
-
-  const processFrame = (frameText) => {
-    const lines = frameText.split(/\r?\n/);
-    let eventType = currentEvent;
-    const dataLines = [];
-    for (const line of lines) {
-      if (line.startsWith('event:')) {
-        eventType = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trim());
-      }
-    }
-    if (dataLines.length === 0) return;
-
-    let parsed;
-    try {
-      parsed = JSON.parse(dataLines.join('\n'));
-    } catch {
-      return;
-    }
-
-    if (eventType === 'token' && parsed.text) {
-      fullAnswer += parsed.text;
-      res.write(`event: token\ndata: ${JSON.stringify({ text: parsed.text })}\n\n`);
-    } else if (eventType === 'done') {
-      donePayload = parsed;
-    } else if (eventType === 'error') {
-      errorDetail = parsed.detail || 'AI stream error';
-    }
+  const writeSse = (event, payload) => {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
+  const started = Date.now();
+  let fullAnswer = '';
+  let capturedCitations = [];
+  let modelUsed = null;
+  let providerUsed = null;
+
   try {
-    for await (const rawChunk of aiStream) {
-      buffer += rawChunk.toString('utf8');
-      const parts = buffer.split(/\r?\n\r?\n/);
-      buffer = parts.pop() || '';
-      for (const part of parts) {
-        if (part.trim()) processFrame(part);
+    const stream =
+      typeof ragDeps.streamCodebase === 'function'
+        ? ragDeps.streamCodebase({
+            repositoryId: repo._id.toString(),
+            userId: userId.toString(),
+            question,
+            history,
+            repository: repo,
+          })
+        : streamRepositoryQuestion({
+            repository: repo,
+            userId: userId.toString(),
+            question,
+            history,
+          });
+
+    for await (const evt of stream) {
+      if (evt.type === 'citations') {
+        capturedCitations = normalizeCitations(evt.sources || evt.citations, repo);
+        writeSse('citations', { citations: capturedCitations, sources: capturedCitations });
+      } else if (evt.type === 'chunk' && evt.content) {
+        fullAnswer += evt.content;
+        writeSse('chunk', { content: evt.content });
+      } else if (evt.type === 'done') {
+        if (!fullAnswer && evt.answer) fullAnswer = evt.answer;
+        if (capturedCitations.length === 0 && (evt.sources || evt.citations)) {
+          capturedCitations = normalizeCitations(evt.sources || evt.citations, repo);
+        }
+        modelUsed = evt.modelUsed || modelUsed;
+        providerUsed = evt.providerUsed || providerUsed;
       }
     }
-    if (buffer.trim()) {
-      processFrame(buffer);
-    }
 
-    if (errorDetail) {
-      res.write(`event: error\ndata: ${JSON.stringify({ detail: errorDetail })}\n\n`);
-      res.end();
-      return;
-    }
+    const latencyMs = Date.now() - started;
+    const answerText = fullAnswer.trim() || INSUFFICIENT_EVIDENCE_MESSAGE;
 
-    const answerText =
-      fullAnswer.trim() ||
-      "I don't have enough context from the indexed repository files to answer that completely.";
-    const saved = await saveAssistantTurn({
-      userId,
-      conversation,
-      repo,
-      questionContent: content,
-      answerText,
-      citations: donePayload?.citations || [],
-      provider: donePayload?.provider || user.preferredLlmProvider,
-      model: donePayload?.model || user.preferredLlmModel,
-      latencyMs: donePayload?.latency_ms ?? null,
-      agentTrace: donePayload?.agent_trace || [],
+    const userMessage = await Message.create({
+      conversationId: conversation._id,
+      role: 'user',
+      content: question,
     });
 
-    res.write(`event: done\ndata: ${JSON.stringify(saved)}\n\n`);
-    res.end();
-  } catch (err) {
-    res.write(
-      `event: error\ndata: ${JSON.stringify({ detail: err.message || 'Stream interrupted' })}\n\n`,
+    const assistantMessage = await Message.create({
+      conversationId: conversation._id,
+      role: 'assistant',
+      content: answerText,
+      citations: capturedCitations,
+      metadata: { model: modelUsed, provider: providerUsed, latencyMs },
+    });
+
+    const nextTitle =
+      conversation.messageCount === 0 && conversation.title === 'New Conversation'
+        ? deriveTitle(question)
+        : conversation.title;
+
+    const updatedConversation = await Conversation.findByIdAndUpdate(
+      conversation._id,
+      {
+        $set: { title: nextTitle, lastMessageAt: assistantMessage.createdAt || new Date() },
+        $inc: { messageCount: 2 },
+      },
+      { returnDocument: 'after' },
     );
+
+    writeSse('done', {
+      conversation: serializeConversation(updatedConversation, {
+        repositoryFullName: repo.fullName,
+      }),
+      userMessage: serializeMessage(userMessage, repo),
+      assistantMessage: serializeMessage(assistantMessage, repo),
+    });
+  } catch (err) {
+    writeSse('error', {
+      code: err?.code || ERROR_CODES.EXTERNAL_SERVICE_ERROR,
+      message: err?.message || 'Streaming response failed',
+    });
+  } finally {
     res.end();
   }
 }
 
 /**
- * Convenience endpoint helper for `/api/ai/chat`:
- * creates a new conversation if `conversationId` is omitted, then answers.
+ * Convenience endpoint (`POST /api/chat`): creates a conversation on demand if `conversationId` is omitted.
  */
-export async function chatWithRepository(
-  user,
-  { repositoryId, conversationId, message, topK = 6, branch = null },
-  deps = {},
-) {
-  let targetId = conversationId;
-  if (!targetId) {
-    const created = await createConversation(user._id, {
-      repositoryId,
-      title: deriveConversationTitle(message),
+export async function chatWithRepository(user, body = {}, ragDeps = {}) {
+  const userId = user._id || user;
+  let conversationId = body.conversationId;
+
+  if (!conversationId) {
+    if (!body.repositoryId) {
+      throw new ApiError(
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Either conversationId or repositoryId is required',
+      );
+    }
+    const created = await createConversation(userId, {
+      repositoryId: body.repositoryId,
+      title: deriveTitle(body.question || body.content || body.message),
     });
-    targetId = created.id;
+    conversationId = created.id;
   }
 
-  return askQuestionInConversation(user, targetId, { content: message, topK, branch }, deps);
+  return askQuestionInConversation(user, conversationId, body, ragDeps);
 }
