@@ -27,8 +27,15 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (password.length < 8) {
-      setErrorMsg('Password must be at least 8 characters long.');
+    if (
+      password.length < 8 ||
+      !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) ||
+      !/\d/.test(password)
+    ) {
+      setErrorMsg(
+        'Password must be at least 8 characters and include 1 uppercase letter, 1 lowercase letter, and 1 number.',
+      );
       return;
     }
 
@@ -100,6 +107,7 @@ export const RegisterPage: React.FC = () => {
             label="Password"
             type="password"
             placeholder="Minimum 8 characters"
+            helperText="Include at least 1 uppercase letter, 1 lowercase letter, and 1 number."
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required

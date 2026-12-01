@@ -106,7 +106,7 @@ export async function apiRequest<T>(
     throw new ApiClientError({
       status: 0,
       code: 'NETWORK_UNAVAILABLE',
-      message: `Could not reach the backend server (${BASE_URL}). Verify the backend is running or use Demo Mode.`,
+      message: `Could not reach the backend server (${BASE_URL}). Verify the backend is running and reachable.`,
       isNetworkError: true,
     });
   }
@@ -120,11 +120,15 @@ export async function apiRequest<T>(
 
   if (!response.ok || !payload || !payload.success) {
     const errBody = payload && !payload.success ? payload.error : null;
+    const details = errBody?.details || [];
+    const detailText = details.map((d) => d.message).filter(Boolean).join('. ');
+    const baseMsg = errBody?.message || `Request failed with status ${response.status}`;
+    const fullMessage = detailText ? `${baseMsg}: ${detailText}` : baseMsg;
     throw new ApiClientError({
       status: response.status,
       code: errBody?.code || 'HTTP_ERROR',
-      message: errBody?.message || `Request failed with status ${response.status}`,
-      details: errBody?.details || [],
+      message: fullMessage,
+      details,
     });
   }
 
