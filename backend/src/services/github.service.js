@@ -137,10 +137,26 @@ function translateGitHubError(err, fallbackMessage) {
   );
 }
 
+const REPO_CACHE_TTL_MS = 5 * 60 * 1000;
+const repoMetadataCache = new Map();
+
 /**
  * Fetch public repository metadata (and latest branch commit SHA when requested).
+ * Caches successful lookups briefly to avoid wasting GitHub REST API rate limits
+ * across Preview -> Connect -> Index flows.
  */
-export async function getRepositoryDetails(owner, repo, branchOverride) {
+export async function getRepositoryDetails(
+  owner,
+  repo,
+  branchOverride,
+  { includeCommitSha = false } = {},
+) {
+  const cacheKey = `${owner.toLowerCase()}/${repo.toLowerCase()}:${branchOverride || ''}:${includeCommitSha ? '1' : '0'}`;
+  const cached = repoMetadataCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const octokit = getPublicOctokit();
   try {
     const { data } = await octokit.rest.repos.get({ owner, repo });
@@ -155,18 +171,20 @@ export async function getRepositoryDetails(owner, repo, branchOverride) {
 
     const defaultBranch = branchOverride?.trim() || data.default_branch || 'main';
     let headCommitSha = null;
-    try {
-      const branchRes = await octokit.rest.repos.getBranch({
-        owner: data.owner?.login || owner,
-        repo: data.name || repo,
-        branch: defaultBranch,
-      });
-      headCommitSha = branchRes.data?.commit?.sha || null;
-    } catch {
-      // Non-fatal if branch lookup fails on an empty repo
+    if (includeCommitSha) {
+      try {
+        const branchRes = await octokit.rest.repos.getBranch({
+          owner: data.owner?.login || owner,
+          repo: data.name || repo,
+          branch: defaultBranch,
+        });
+        headCommitSha = branchRes.data?.commit?.sha || null;
+      } catch {
+        // Non-fatal if branch lookup fails on an empty repo
+      }
     }
 
-    return {
+    const result = {
       githubId: Number(data.id),
       owner: data.owner?.login || owner,
       name: data.name || repo,
@@ -181,6 +199,12 @@ export async function getRepositoryDetails(owner, repo, branchOverride) {
       isPrivate: Boolean(data.private),
       htmlUrl: data.html_url || `https://github.com/${owner}/${repo}`,
     };
+
+    repoMetadataCache.set(cacheKey, {
+      expiresAt: Date.now() + REPO_CACHE_TTL_MS,
+      value: result,
+    });
+    return result;
   } catch (err) {
     throw translateGitHubError(err, 'Failed to fetch GitHub repository metadata');
   }

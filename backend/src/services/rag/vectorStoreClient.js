@@ -212,9 +212,9 @@ class QdrantHttpVectorStore {
   async healthCheck() {
     try {
       await this.client.getCollections();
-      return true;
-    } catch {
-      return false;
+      return { ok: true, mode: 'qdrant_cloud' };
+    } catch (err) {
+      return { ok: false, mode: 'qdrant_cloud', error: err.message };
     }
   }
 

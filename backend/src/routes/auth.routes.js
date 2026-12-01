@@ -16,10 +16,7 @@ const registerSchema = {
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters')
-      .max(128)
-      .regex(/[A-Z]/, 'Password must include at least 1 uppercase letter')
-      .regex(/[a-z]/, 'Password must include at least 1 lowercase letter')
-      .regex(/\d/, 'Password must include at least 1 number'),
+      .max(128),
   }),
 };
 

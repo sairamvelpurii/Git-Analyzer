@@ -220,7 +220,9 @@ export async function triggerIndexing(
   let headCommitSha = repo.lastIndexedCommit || FALLBACK_COMMIT_SHA;
   try {
     if (typeof ghService.getRepositoryDetails === 'function') {
-      const details = await ghService.getRepositoryDetails(repo.owner, repo.name, targetBranch);
+      const details = await ghService.getRepositoryDetails(repo.owner, repo.name, targetBranch, {
+        includeCommitSha: true,
+      });
       if (details?.headCommitSha && /^[0-9a-f]{40}$/i.test(details.headCommitSha)) {
         headCommitSha = details.headCommitSha;
       }
